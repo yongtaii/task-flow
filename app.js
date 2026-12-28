@@ -24,16 +24,9 @@ const workspace = document.querySelector("#workspace");
 const taskPanel = document.querySelector("#task-panel");
 const emptyLists = document.querySelector("#empty-lists");
 const emptyListAdd = document.querySelector("#empty-list-add");
-const authPanel = document.querySelector("#auth-panel");
-const authTitle = document.querySelector("#auth-title");
-const authMessage = document.querySelector("#auth-message");
-const authRetry = document.querySelector("#auth-retry");
-const authForm = document.querySelector("#auth-form");
-const authSubmit = document.querySelector("#auth-submit");
-const setupField = document.querySelector("#setup-field");
-const setupCode = document.querySelector("#setup-code");
-const accountPassword = document.querySelector("#account-password");
-const signOut = document.querySelector("#sign-out");
+const connectionPanel = document.querySelector("#connection-panel");
+const connectionStatus = document.querySelector("#connection-status");
+const connectionRetry = document.querySelector("#connection-retry");
 const importNote = document.querySelector("#import-note");
 const importButton = document.querySelector("#import-legacy");
 const navigation = document.querySelector("#task-navigation");
@@ -57,7 +50,6 @@ let lists = [];
 let tasks = [];
 let categories = [];
 let mutating = false;
-let authGeneration = 0;
 let stateGeneration = 0;
 let lastState = "";
 let legacyData;
@@ -155,11 +147,7 @@ async function mutate(data, onSuccess = renderState) {
     onSuccess();
     return true;
   } catch (error) {
-    if (error.status === 401) {
-      showAuth({ configured: true }, "다시 로그인해 주세요.");
-    } else {
-      showActionError(error.status ? error.message : "저장 여부를 확인할 수 없어요. 연결을 확인해 주세요.");
-    }
+    showActionError(error.status ? error.message : "저장 여부를 확인할 수 없어요. 연결을 확인해 주세요.");
     return false;
   } finally {
     mutating = false;
@@ -622,84 +610,25 @@ for (const button of filters) {
   });
 }
 
-function showAuth(session, message) {
-  authGeneration++;
-  workspace.hidden = true;
-  signOut.hidden = true;
-  authPanel.hidden = false;
-  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-  setData({ lists: [], tasks: [], categories: [] });
-  setView("");
-  collapsedGroups.clear();
-  input.value = "";
-  showStorageWarning("");
-  authForm.reset();
-  const setup = session?.configured === false;
-  authTitle.textContent = setup ? "계정 설정" : "로그인";
-  authForm.hidden = !session;
-  authRetry.hidden = Boolean(session);
-  setupField.hidden = !setup;
-  setupCode.required = setup;
-  accountPassword.autocomplete = setup ? "new-password" : "current-password";
-  authSubmit.textContent = setup ? "계정 설정" : "로그인";
-  authMessage.textContent = message ?? (setup
-    ? "초기 설정 코드와 새 비밀번호를 입력해 주세요."
-    : "로그인하면 저장된 할 일을 볼 수 있어요.");
-}
-
-async function openWorkspace() {
-  const state = await request("state");
-  setData(state);
-  workspace.hidden = false;
-  signOut.hidden = false;
-  authPanel.hidden = true;
-  authForm.reset();
-  renderState();
-  legacyData = readLegacy();
-  importNote.hidden = !legacyData;
-}
-
 async function start() {
-  authRetry.disabled = true;
+  connectionRetry.disabled = true;
+  connectionStatus.textContent = "할 일 목록을 불러오는 중이에요.";
   try {
-    const session = await request("session");
-    if (session.authenticated) await openWorkspace();
-    else showAuth(session);
+    setData(await request("state"));
+    connectionPanel.hidden = true;
+    workspace.hidden = false;
+    renderState();
+    legacyData = readLegacy();
+    importNote.hidden = !legacyData;
   } catch {
-    showAuth(null, "서버에 연결할 수 없어요.");
+    connectionStatus.textContent = "서버에 연결할 수 없어요.";
+    connectionRetry.hidden = false;
   } finally {
-    authRetry.disabled = false;
+    connectionRetry.disabled = false;
   }
 }
 
-authRetry.addEventListener("click", start);
-authForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (authSubmit.disabled) return;
-  authSubmit.disabled = true;
-  try {
-    await request("session", { password: accountPassword.value, setupCode: setupCode.value });
-    await openWorkspace();
-  } catch (error) {
-    authMessage.textContent = error.status ? error.message : "서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.";
-  } finally {
-    authSubmit.disabled = false;
-  }
-});
-
-signOut.addEventListener("click", async () => {
-  if (mutating || signOut.disabled) return;
-  signOut.disabled = true;
-  try {
-    await request("logout", {});
-    showAuth({ configured: true });
-  } catch (error) {
-    if (error.status === 401) showAuth({ configured: true });
-    else showStorageWarning("로그아웃하지 못했어요. 연결을 확인해 주세요.");
-  } finally {
-    signOut.disabled = false;
-  }
-});
+connectionRetry.addEventListener("click", start);
 
 importButton.addEventListener("click", () => {
   if (!legacyData) return;
@@ -719,18 +648,17 @@ importButton.addEventListener("click", () => {
 let refreshing = false;
 async function refresh() {
   if (workspace.hidden || document.hidden || mutating || refreshing || document.querySelector("dialog[open]")) return;
-  const authAtStart = authGeneration;
   const stateAtStart = stateGeneration;
   refreshing = true;
   try {
     const state = await request("state");
-    if (authAtStart !== authGeneration || stateAtStart !== stateGeneration || document.querySelector("dialog[open]")) return;
+    if (stateAtStart !== stateGeneration || document.querySelector("dialog[open]")) return;
     if (JSON.stringify(state) !== lastState) {
       setData(state);
       renderState();
     }
-  } catch (error) {
-    if (error.status === 401 && authAtStart === authGeneration && !mutating) showAuth({ configured: true }, "다시 로그인해 주세요.");
+  } catch {
+    // Keep the last loaded lists visible until the next refresh succeeds.
   } finally {
     refreshing = false;
   }

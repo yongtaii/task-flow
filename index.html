@@ -5,36 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#000000">
     <title>Task Flow — 할 일</title>
-    <link rel="stylesheet" href="style.css?v=account">
-    <script src="app.js?v=account" defer></script>
+    <link rel="stylesheet" href="style.css?v=shared">
+    <script src="app.js?v=shared" defer></script>
   </head>
   <body>
     <header class="site-header">
       <div class="shell header-content">
         <a class="brand" href="index.html"><span class="brand-icon" aria-hidden="true"></span>Task Flow</a>
-        <div class="header-actions">
-          <time class="today" id="today"></time>
-          <button class="sign-out" id="sign-out" type="button" hidden>로그아웃</button>
-        </div>
+        <time class="today" id="today"></time>
       </div>
     </header>
 
-    <section class="shell auth-panel" id="auth-panel" aria-labelledby="auth-title">
-      <h1 id="auth-title">Task Flow</h1>
-      <p id="auth-message" role="status">할 일 목록을 불러오는 중이에요.</p>
-      <button class="text-button" type="button" id="auth-retry" hidden>다시 연결</button>
-      <form class="dialog-form" id="auth-form" hidden>
-        <div class="dialog-field" id="setup-field" hidden>
-          <label for="setup-code">초기 설정 코드</label>
-          <input id="setup-code" name="setup" autocomplete="off" autocapitalize="none" spellcheck="false">
-        </div>
-        <div class="dialog-field">
-          <label for="account-password">비밀번호</label>
-          <input id="account-password" name="password" type="password" minlength="12" maxlength="256" required>
-        </div>
-        <button class="add-button" id="auth-submit" type="submit">로그인</button>
-      </form>
-    </section>
+    <div class="shell connection-panel" id="connection-panel">
+      <p id="connection-status" role="status">할 일 목록을 불러오는 중이에요.</p>
+      <button class="text-button" type="button" id="connection-retry" hidden>다시 연결</button>
+    </div>
 
     <div class="shell workspace" id="workspace" hidden>
       <aside class="sidebar">
@@ -51,7 +36,7 @@
 
       <main class="board" aria-labelledby="page-title">
         <div id="import-note" class="import-note" hidden>
-          <p>이 브라우저에 저장된 할 일이 있어요.</p>
+          <p>이 브라우저의 할 일을 가져오면 모든 방문자가 볼 수 있어요.</p>
           <button class="text-button" id="import-legacy" type="button">가져오기</button>
         </div>
         <p class="storage-warning" id="storage-warning" role="status" hidden></p>

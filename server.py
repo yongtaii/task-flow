@@ -1,32 +1,22 @@
 #!/usr/bin/env python3
-"""Private Task Flow API. Caddy serves the frontend and terminates HTTPS."""
+"""Shared Task Flow API. Caddy serves the frontend and terminates HTTPS."""
 import argparse
-import hashlib
 import json
 import os
 import re
-import secrets
 import socket
 import socketserver
 import sqlite3
-import threading
 import time
 from contextlib import contextmanager
-from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_LISTS = (("assigned", "담당 할 일"), ("requested", "요청 할 일"))
 ARCHIVE = "list-legacy-archive"
-COOKIE = "__Secure-task-flow-session"
-SESSION_AGE = 30 * 24 * 60 * 60
-AUTH_WINDOW = 300
-AUTH_LOCK = threading.Lock()
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id = 1), salt BLOB NOT NULL, password BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS attempts (address TEXT NOT NULL, time INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS categories (
     id TEXT PRIMARY KEY, scope TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
@@ -246,59 +236,24 @@ def import_legacy(db, raw):
                    (row["id"], scope, category, row["title"].strip(), row.get("done") is True))
 
 
-def digest(value):
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
-def password_hash(value, salt):
-    return hashlib.scrypt(value.encode(), salt=salt, n=2**15, r=8, p=3, maxmem=64 * 1024 * 1024)
-
-
-def create_session(db):
-    token = secrets.token_urlsafe(32)
-    now = int(time.time())
-    db.execute("DELETE FROM sessions WHERE expires <= ?", (now,))
-    db.execute("INSERT INTO sessions VALUES (?, ?)", (digest(token), now + SESSION_AGE))
-    return token
-
-
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, message, *args):
-        # Endpoints need no request logging, particularly for account setup.
+        # Keep task content and client request information out of HTTP logs.
         return
 
     def setup(self):
         self.request.settimeout(15)
         super().setup()
 
-    def respond(self, status, data, cookie=None):
+    def respond(self, status, data):
         payload = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        if cookie is not None:
-            age = SESSION_AGE if cookie else 0
-            self.send_header("Set-Cookie", f"{COOKIE}={cookie}; Max-Age={age}; Path=/task-flow/; Secure; HttpOnly; SameSite=Strict")
         self.end_headers()
         self.wfile.write(payload)
-
-    def session_digest(self):
-        try:
-            cookie = SimpleCookie(self.headers.get("Cookie", ""))
-            token = cookie[COOKIE].value
-            return digest(token) if len(token) == 43 else ""
-        except (CookieError, KeyError):
-            return ""
-
-    def authenticated(self, db):
-        return db.execute("SELECT 1 FROM sessions WHERE digest = ? AND expires > ?",
-                          (self.session_digest(), int(time.time()))).fetchone() is not None
-
-    def require_auth(self, db):
-        if not self.authenticated(db):
-            raise RequestError(401, "다시 로그인해 주세요.")
 
     def parse_body(self):
         if self.headers.get("Origin") != self.server.origin:
@@ -319,64 +274,20 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def read(self, path):
+        if path != "/api/state":
+            raise RequestError(404, "이 주소를 찾을 수 없어요.")
         with database(self.server.db_path) as db:
-            if path == "/api/session":
-                return 200, {"configured": exists(db, "owner", 1) is not None,
-                             "authenticated": self.authenticated(db)}, None
-            if path == "/api/state":
-                self.require_auth(db)
-                return 200, state(db), None
-        raise RequestError(404, "이 주소를 찾을 수 없어요.")
+            return 200, state(db)
 
     def write(self, path, data):
-        if path == "/api/session":
-            return self.login(data)
+        if path != "/api/actions":
+            raise RequestError(404, "이 주소를 찾을 수 없어요.")
         with database(self.server.db_path, write=True) as db:
-            self.require_auth(db)
-            if path == "/api/actions":
-                try:
-                    apply_action(db, data)
-                except sqlite3.IntegrityError:
-                    raise RequestError(409, "같은 이름이 이미 있거나 다른 기기에서 항목이 바뀌었어요.") from None
-                return 200, state(db), None
-            if path == "/api/logout":
-                db.execute("DELETE FROM sessions WHERE digest = ?", (self.session_digest(),))
-                return 200, {}, ""
-        raise RequestError(404, "이 주소를 찾을 수 없어요.")
-
-    def login(self, data):
-        password = data.get("password")
-        if not isinstance(password, str) or not 12 <= len(password) <= 256 or not password.strip():
-            raise RequestError(400, "비밀번호는 12자 이상으로 입력해 주세요.")
-        setup = data.get("setupCode")
-        address = self.headers.get("X-Forwarded-For", "local")[:100]
-        now = int(time.time())
-        with AUTH_LOCK:
-            with database(self.server.db_path, write=True) as db:
-                db.execute("DELETE FROM attempts WHERE time <= ?", (now - AUTH_WINDOW,))
-                total, per_address = db.execute(
-                    "SELECT count(*), count(CASE WHEN address = ? THEN 1 END) FROM attempts", (address,)
-                ).fetchone()
-                if total >= 30 or per_address >= 6:
-                    raise RequestError(429, "로그인을 여러 번 시도했어요. 잠시 뒤 다시 시도해 주세요.")
-                db.execute("INSERT INTO attempts VALUES (?, ?)", (address, now))
-                owner = exists(db, "owner", 1)
-
-            if owner is None:
-                if not isinstance(setup, str) or len(setup) > 128 or not secrets.compare_digest(digest(setup), self.server.setup_hash):
-                    raise RequestError(401, "초기 설정 코드가 올바르지 않아요.")
-                salt = secrets.token_bytes(16)
-                hashed = password_hash(password, salt)
-            elif not secrets.compare_digest(password_hash(password, owner["salt"]), owner["password"]):
-                raise RequestError(401, "비밀번호를 확인해 주세요.")
-
-            with database(self.server.db_path, write=True) as db:
-                if owner is None:
-                    db.execute("INSERT INTO owner VALUES (1, ?, ?)", (salt, hashed))
-                    db.executemany("INSERT INTO lists (id, name) VALUES (?, ?)", DEFAULT_LISTS)
-                token = create_session(db)
-                db.execute("DELETE FROM attempts WHERE address = ?", (address,))
-        return 200, {"configured": True, "authenticated": True}, token
+            try:
+                apply_action(db, data)
+            except sqlite3.IntegrityError:
+                raise RequestError(409, "같은 이름이 이미 있거나 다른 기기에서 항목이 바뀌었어요.") from None
+            return 200, state(db)
 
     def dispatch(self, method):
         try:
@@ -405,23 +316,35 @@ class ActivatedServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer
     daemon_threads = True
 
 
+def seed_default_lists(db):
+    if db.execute("SELECT 1 FROM app_metadata WHERE key = 'lists-initialized'").fetchone():
+        return
+    owner_table = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'owner'").fetchone()
+    previous_account = owner_table and db.execute("SELECT 1 FROM owner WHERE id = 1").fetchone()
+    has_lists = db.execute("SELECT 1 FROM lists LIMIT 1").fetchone()
+    deleted_lists = db.execute("SELECT 1 FROM retired WHERE kind = 'list' LIMIT 1").fetchone()
+    if not (previous_account or has_lists or deleted_lists):
+        db.executemany("INSERT INTO lists (id, name) VALUES (?, ?)", DEFAULT_LISTS)
+    db.execute("INSERT INTO app_metadata VALUES ('lists-initialized')")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--setup-hash-file", type=Path, required=True)
+    # Accept the obsolete argument in existing service units during a rolling upgrade.
+    parser.add_argument("--setup-hash-file", help=argparse.SUPPRESS)
     parser.add_argument("--origin", required=True)
     parser.add_argument("--test-port", type=int, help="Loopback listener for local smoke tests.")
     args = parser.parse_args()
     db_path = args.data / "task-flow.sqlite3"
-    setup_hash = args.setup_hash_file.read_text().strip()
-    if not re.fullmatch(r"[0-9a-f]{64}", setup_hash):
-        raise SystemExit("Invalid initial setup hash")
     os.umask(0o077)
     connection = sqlite3.connect(db_path)
     with connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(SCHEMA)
     connection.close()
+    with database(db_path, write=True) as db:
+        seed_default_lists(db)
 
     if args.test_port is None:
         if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
@@ -433,7 +356,6 @@ def main():
         server = ThreadingHTTPServer(("127.0.0.1", args.test_port), Handler)
     server.db_path = db_path
     server.origin = args.origin
-    server.setup_hash = setup_hash
     with server:
         server.serve_forever()
 

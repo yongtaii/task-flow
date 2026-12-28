@@ -53,26 +53,8 @@ button:active { transform: scale(.95); }
   transform: translateY(-1px) rotate(-45deg);
 }
 .today { color: var(--muted-on-dark); font-size: 12px; letter-spacing: normal; }
-.header-actions { display: flex; align-items: center; gap: 12px; }
-.sign-out {
-  min-height: 44px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: var(--on-dark);
-  font-size: 13px;
-}
-.auth-panel {
-  max-width: 400px;
-  margin-block: 36px;
-  padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--canvas);
-}
-.auth-panel h1 { margin: 0; font-size: 26px; }
-.auth-panel p { margin: 8px 0 16px; color: var(--muted); font-size: 15px; }
-.auth-panel .add-button { justify-self: end; }
+.connection-panel { margin-block: 24px; color: var(--muted); font-size: 15px; }
+.connection-panel p { margin: 0; }
 
 .workspace {
   display: grid;
@@ -360,7 +342,7 @@ input::placeholder { color: var(--muted); }
   }
   .site-header { padding-top: env(safe-area-inset-top); }
   .header-content, .workspace { width: 100%; }
-  .auth-panel { width: min(100% - 32px, 400px); margin-block: 24px; padding: 20px; }
+  .connection-panel { width: calc(100% - 32px); }
   .workspace { display: block; margin: 0; min-height: calc(100dvh - 44px - env(safe-area-inset-top)); background: var(--canvas); }
   .sidebar { padding-block: 5px; border-bottom: 1px solid var(--line); background: var(--pearl); }
   .sidebar nav { display: flex; align-items: center; gap: 6px; }
