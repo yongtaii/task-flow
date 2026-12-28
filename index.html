@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#000000">
     <title>Task Flow — 할 일</title>
-    <link rel="stylesheet" href="style.css?v=shared">
-    <script src="app.js?v=shared" defer></script>
+    <link rel="stylesheet" href="style.css?v=task-actions">
+    <script src="app.js?v=task-actions" defer></script>
   </head>
   <body>
     <header class="site-header">
@@ -66,14 +66,14 @@
 
         <div class="board-toolbar">
           <div class="filters" role="group" aria-label="할 일 상태 필터">
-            <button type="button" data-filter="all" aria-pressed="true">전체</button>
-            <button type="button" data-filter="active" aria-pressed="false">진행 중</button>
+            <button type="button" data-filter="active" aria-pressed="true">진행 중</button>
             <button type="button" data-filter="done" aria-pressed="false">완료</button>
           </div>
           <button class="category-toggle" type="button" id="category-toggle" aria-label="카테고리 추가" aria-haspopup="dialog" aria-controls="category-dialog"><span aria-hidden="true">+</span> 카테고리<span class="category-toggle-extra"> 추가</span></button>
         </div>
 
         <div class="category-groups" id="category-groups"></div>
+        <div class="uncategorized-drop" id="uncategorized-drop" data-category-id="" aria-hidden="true" hidden>여기에 놓아 미분류로 이동</div>
         </div>
         <p class="visually-hidden" id="announcement" role="status"></p>
       </main>
@@ -101,6 +101,29 @@
         <div class="dialog-actions">
           <button class="text-button" type="button" id="category-cancel">취소</button>
           <button class="add-button" type="submit">추가</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="edit-task-dialog" class="app-dialog" aria-labelledby="edit-task-title">
+      <form id="edit-task-form" class="dialog-form">
+        <h2 id="edit-task-title">할 일 제목 수정</h2>
+        <div class="dialog-field">
+          <label for="edit-task-input">제목</label>
+          <input id="edit-task-input" name="title" maxlength="160" required autofocus>
+        </div>
+        <div class="dialog-actions">
+          <button class="text-button" type="button" id="edit-task-cancel">취소</button>
+          <button class="add-button" type="submit">저장</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="category-delete-dialog" class="app-dialog" aria-labelledby="category-delete-title" aria-describedby="category-delete-detail">
+      <form id="category-delete-form" class="dialog-form">
+        <h2 id="category-delete-title">카테고리 삭제</h2>
+        <p id="category-delete-detail"></p>
+        <div class="dialog-actions">
+          <button class="text-button" type="button" id="category-delete-cancel" autofocus>취소</button>
+          <button class="add-button" type="submit">삭제</button>
         </div>
       </form>
     </dialog>

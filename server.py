@@ -134,6 +134,9 @@ def apply_action(db, data):
         name = required_text(data.get("name"), 40)
         db.execute("INSERT INTO categories VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
                    (item_id, scope, name))
+    elif action == "deleteCategory":
+        db.execute("INSERT OR IGNORE INTO retired VALUES ('category', ?)", (item_id,))
+        db.execute("DELETE FROM categories WHERE id = ?", (item_id,))
     elif action == "addTask":
         require_live_id(db, "task", item_id)
         scope = require_list(db, data.get("scope"))
@@ -143,11 +146,14 @@ def apply_action(db, data):
     elif action == "deleteTask":
         db.execute("INSERT OR IGNORE INTO retired VALUES ('task', ?)", (item_id,))
         db.execute("DELETE FROM tasks WHERE id = ?", (item_id,))
-    elif action in ("setDone", "moveTask"):
+    elif action in ("editTask", "setDone", "moveTask"):
         task = exists(db, "tasks", item_id)
         if task is None:
             raise RequestError(404, "이 할 일은 이미 삭제됐어요.")
-        if action == "setDone":
+        if action == "editTask":
+            title = required_text(data.get("title"), 160)
+            db.execute("UPDATE tasks SET title = ? WHERE id = ?", (title, item_id))
+        elif action == "setDone":
             done = data.get("done")
             if not isinstance(done, bool):
                 raise RequestError(400, "완료 상태를 확인해 주세요.")
