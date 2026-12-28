@@ -2,7 +2,7 @@
 <html lang="ko">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#000000">
     <title>Task Flow — 할 일</title>
     <link rel="stylesheet" href="style.css">
@@ -23,10 +23,12 @@
             <h2>내 할 일</h2>
             <button type="button" id="list-toggle" class="list-toggle" aria-label="목록 추가" aria-haspopup="dialog" aria-controls="list-dialog">+</button>
           </div>
-          <button type="button" data-view="all" aria-current="true">
-            <span class="nav-icon" aria-hidden="true"></span><span>전체 할 일</span><span class="view-count" aria-hidden="true">0</span>
-          </button>
-          <div class="editable-lists" id="editable-lists"></div>
+          <div class="view-tabs">
+            <button type="button" data-view="all" aria-current="true">
+              <span class="nav-icon" aria-hidden="true"></span><span>전체 할 일</span><span class="view-count" aria-hidden="true">0</span>
+            </button>
+            <div class="editable-lists" id="editable-lists"></div>
+          </div>
         </nav>
         <p class="storage-note" id="storage-note">할 일은 이 브라우저에 저장돼요.</p>
       </aside>
@@ -46,7 +48,7 @@
         <form class="add-form" id="add-form">
           <div class="compose">
             <label class="visually-hidden" for="task-input">새 할 일</label>
-            <input id="task-input" name="task" placeholder="새 할 일을 입력하세요" maxlength="160" required>
+            <input id="task-input" name="task" placeholder="새 할 일을 입력하세요" enterkeyhint="done" maxlength="160" required>
             <button class="add-button" type="submit"><span aria-hidden="true">+</span> 추가</button>
           </div>
           <div class="task-options" id="task-scope-field">
@@ -64,7 +66,7 @@
             <button type="button" data-filter="active" aria-pressed="false">진행 중</button>
             <button type="button" data-filter="done" aria-pressed="false">완료</button>
           </div>
-          <button class="category-toggle" type="button" id="category-toggle" aria-haspopup="dialog" aria-controls="category-dialog"><span aria-hidden="true">+</span> 카테고리 추가</button>
+          <button class="category-toggle" type="button" id="category-toggle" aria-label="카테고리 추가" aria-haspopup="dialog" aria-controls="category-dialog"><span aria-hidden="true">+</span> 카테고리<span class="category-toggle-extra"> 추가</span></button>
         </div>
 
         <div class="category-groups" id="category-groups"></div>
@@ -100,6 +102,16 @@
           <button class="add-button" type="submit">추가</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="move-dialog" class="app-dialog" aria-labelledby="move-dialog-title">
+      <div class="dialog-form">
+        <h2 id="move-dialog-title">카테고리 이동</h2>
+        <p class="move-task-name" id="move-task-name"></p>
+        <div class="move-options" id="move-options"></div>
+        <div class="dialog-actions">
+          <button class="text-button" type="button" id="move-cancel">취소</button>
+        </div>
+      </div>
     </dialog>
     <dialog id="list-delete-dialog" class="app-dialog" aria-labelledby="list-delete-title" aria-describedby="list-delete-detail">
       <form method="dialog">

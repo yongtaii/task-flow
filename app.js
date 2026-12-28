@@ -17,6 +17,10 @@ const categoryScope = document.querySelector("#category-scope");
 const categoryScopeField = document.querySelector("#category-scope-field");
 const categoryInput = document.querySelector("#category-input");
 const categoryCancel = document.querySelector("#category-cancel");
+const moveDialog = document.querySelector("#move-dialog");
+const moveTaskName = document.querySelector("#move-task-name");
+const moveOptions = document.querySelector("#move-options");
+const moveCancel = document.querySelector("#move-cancel");
 const groups = document.querySelector("#category-groups");
 const pageTitle = document.querySelector("#page-title");
 const remaining = document.querySelector("#remaining");
@@ -122,15 +126,6 @@ function newId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 }
 
-function fillCategoryOptions(select, scope, value) {
-  const options = categories.filter((category) => category.scope === scope);
-  select.replaceChildren(
-    new Option("미분류", ""),
-    ...options.map((category) => new Option(category.name, category.id)),
-  );
-  select.value = options.some((category) => category.id === value) ? value : "";
-}
-
 function syncScopeOptions() {
   for (const select of [taskScope, categoryScope]) {
     const previous = select.value;
@@ -168,6 +163,13 @@ function setView(view) {
   categoryScopeField.hidden = !showScope;
   taskScope.value = view;
   render();
+  const tabs = navigation.querySelector(".view-tabs");
+  if (tabs.scrollWidth > tabs.clientWidth) {
+    const bounds = tabs.getBoundingClientRect();
+    const active = tabs.querySelector('[aria-current="true"]').getBoundingClientRect();
+    if (active.left < bounds.left) tabs.scrollLeft += active.left - bounds.left - 4;
+    else if (active.right > bounds.right) tabs.scrollLeft += active.right - bounds.right + 4;
+  }
 }
 
 function moveListContents(tasks, categories, deletedId) {
@@ -230,46 +232,41 @@ function moveTask(task, row, categoryId) {
   announcement.textContent = `${task.title}: ${name}(으)로 이동했어요.`;
 }
 
-function createMoveControls(task, row) {
+function openMoveDialog(task, row) {
+  moveTaskName.textContent = task.title;
+  const options = [{ id: "", name: "미분류 할 일" }, ...categories.filter((category) => category.scope === task.scope)];
+  moveOptions.replaceChildren(...options.map((category) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = category.name;
+    if (category.id === task.categoryId) {
+      button.setAttribute("aria-current", "true");
+      button.disabled = true;
+    } else {
+      button.addEventListener("click", () => {
+        moveDialog.close();
+        moveTask(task, row, category.id);
+      });
+    }
+    return button;
+  }));
+  moveDialog.showModal();
+}
+
+function createMoveHandle(task, row) {
   const handle = document.createElement("button");
   handle.type = "button";
   handle.className = "move-handle";
   handle.title = "끌어서 이동하거나 눌러서 카테고리 선택";
   handle.setAttribute("aria-label", `${task.title} 카테고리 이동`);
-  handle.setAttribute("aria-expanded", "false");
-
-  const select = document.createElement("select");
-  select.className = "task-category";
-  select.hidden = true;
-  select.id = `move-category-${task.id}`;
-  select.setAttribute("aria-label", `${task.title} 카테고리 선택`);
-  handle.setAttribute("aria-controls", select.id);
-  fillCategoryOptions(select, task.scope, task.categoryId);
-
-  function closeSelect() {
-    select.hidden = true;
-    handle.setAttribute("aria-expanded", "false");
-  }
-
+  handle.setAttribute("aria-haspopup", "dialog");
+  handle.setAttribute("aria-controls", "move-dialog");
   const wasDragged = enableDrag(handle, task, row);
   handle.addEventListener("click", (event) => {
     if (event.detail && wasDragged()) return;
-    select.hidden = false;
-    handle.setAttribute("aria-expanded", "true");
-    select.focus();
+    openMoveDialog(task, row);
   });
-  select.addEventListener("change", () => moveTask(task, row, select.value));
-  select.addEventListener("blur", closeSelect);
-  select.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    closeSelect();
-    handle.focus();
-  });
-
-  const controls = document.createElement("div");
-  controls.className = "move-controls";
-  controls.append(handle, select);
-  return controls;
+  return handle;
 }
 
 function enableDrag(handle, task, row) {
@@ -387,18 +384,21 @@ function createTaskRow(task, uncategorized) {
   const title = document.createElement("span");
   title.className = "task-title";
   title.textContent = task.title;
-  label.append(checkbox, title);
-  row.append(label);
+  const text = document.createElement("span");
+  text.className = "task-text";
+  text.append(title);
 
-  if (currentView === "all" && uncategorized) {
+  if (currentView === "all" && uncategorized && task.scope !== allList.id) {
     const scope = document.createElement("span");
     scope.className = "scope-label";
     scope.textContent = listName(task.scope);
-    row.append(scope);
+    text.append(scope);
   }
+  label.append(checkbox, text);
+  row.append(label);
 
   if (categories.some((category) => category.scope === task.scope)) {
-    row.append(createMoveControls(task, row));
+    row.append(createMoveHandle(task, row));
   }
 
   const remove = document.createElement("button");
@@ -490,6 +490,7 @@ function render() {
 }
 
 input.addEventListener("input", () => input.setCustomValidity(""));
+moveCancel.addEventListener("click", () => moveDialog.close());
 categoryInput.addEventListener("input", () => categoryInput.setCustomValidity(""));
 categoryScope.addEventListener("change", () => categoryInput.setCustomValidity(""));
 
