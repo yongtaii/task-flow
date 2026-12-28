@@ -5,18 +5,38 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#000000">
     <title>Task Flow — 할 일</title>
-    <link rel="stylesheet" href="style.css">
-    <script src="app.js" defer></script>
+    <link rel="stylesheet" href="style.css?v=account">
+    <script src="app.js?v=account" defer></script>
   </head>
   <body>
     <header class="site-header">
       <div class="shell header-content">
         <a class="brand" href="index.html"><span class="brand-icon" aria-hidden="true"></span>Task Flow</a>
-        <time class="today" id="today"></time>
+        <div class="header-actions">
+          <time class="today" id="today"></time>
+          <button class="sign-out" id="sign-out" type="button" hidden>로그아웃</button>
+        </div>
       </div>
     </header>
 
-    <div class="shell workspace">
+    <section class="shell auth-panel" id="auth-panel" aria-labelledby="auth-title">
+      <h1 id="auth-title">Task Flow</h1>
+      <p id="auth-message" role="status">할 일 목록을 불러오는 중이에요.</p>
+      <button class="text-button" type="button" id="auth-retry" hidden>다시 연결</button>
+      <form class="dialog-form" id="auth-form" hidden>
+        <div class="dialog-field" id="setup-field" hidden>
+          <label for="setup-code">초기 설정 코드</label>
+          <input id="setup-code" name="setup" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </div>
+        <div class="dialog-field">
+          <label for="account-password">비밀번호</label>
+          <input id="account-password" name="password" type="password" minlength="12" maxlength="256" required>
+        </div>
+        <button class="add-button" id="auth-submit" type="submit">로그인</button>
+      </form>
+    </section>
+
+    <div class="shell workspace" id="workspace" hidden>
       <aside class="sidebar">
         <nav aria-label="할 일 목록" id="task-navigation">
           <div class="sidebar-heading">
@@ -24,18 +44,19 @@
             <button type="button" id="list-toggle" class="list-toggle" aria-label="목록 추가" aria-haspopup="dialog" aria-controls="list-dialog">+</button>
           </div>
           <div class="view-tabs">
-            <button type="button" data-view="all" aria-current="true">
-              <span class="nav-icon" aria-hidden="true"></span><span>전체 할 일</span><span class="view-count" aria-hidden="true">0</span>
-            </button>
             <div class="editable-lists" id="editable-lists"></div>
           </div>
         </nav>
-        <p class="storage-note" id="storage-note">할 일은 이 브라우저에 저장돼요.</p>
       </aside>
 
       <main class="board" aria-labelledby="page-title">
+        <div id="import-note" class="import-note" hidden>
+          <p>이 브라우저에 저장된 할 일이 있어요.</p>
+          <button class="text-button" id="import-legacy" type="button">가져오기</button>
+        </div>
+        <p class="storage-warning" id="storage-warning" role="status" hidden></p>
         <div class="board-heading">
-          <h1 id="page-title">전체 할 일</h1>
+          <h1 id="page-title">내 할 일</h1>
           <div class="heading-actions">
             <p class="remaining" id="remaining" aria-live="polite">남은 할 일 0개</p>
             <details class="list-menu" id="list-menu" hidden>
@@ -45,20 +66,18 @@
           </div>
         </div>
 
+        <div id="empty-lists" class="empty-lists" hidden>
+          <p>첫 목록을 만들고 할 일을 추가해 보세요.</p>
+          <button class="add-button" id="empty-list-add" type="button">목록 추가</button>
+        </div>
+        <div id="task-panel">
         <form class="add-form" id="add-form">
           <div class="compose">
             <label class="visually-hidden" for="task-input">새 할 일</label>
             <input id="task-input" name="task" placeholder="새 할 일을 입력하세요" enterkeyhint="done" maxlength="160" required>
             <button class="add-button" type="submit"><span aria-hidden="true">+</span> 추가</button>
           </div>
-          <div class="task-options" id="task-scope-field">
-            <div class="option-field">
-              <label for="task-scope">목록</label>
-              <select id="task-scope" name="scope"></select>
-            </div>
-          </div>
         </form>
-        <p class="storage-warning" id="storage-warning" role="status" hidden></p>
 
         <div class="board-toolbar">
           <div class="filters" role="group" aria-label="할 일 상태 필터">
@@ -70,6 +89,7 @@
         </div>
 
         <div class="category-groups" id="category-groups"></div>
+        </div>
         <p class="visually-hidden" id="announcement" role="status"></p>
       </main>
     </div>
@@ -92,10 +112,6 @@
         <div class="dialog-field">
           <label for="category-input">카테고리 이름</label>
           <input id="category-input" name="category" placeholder="예: 업무" maxlength="40" required autofocus>
-        </div>
-        <div class="dialog-field" id="category-scope-field">
-          <label for="category-scope">목록</label>
-          <select id="category-scope" name="scope"></select>
         </div>
         <div class="dialog-actions">
           <button class="text-button" type="button" id="category-cancel">취소</button>

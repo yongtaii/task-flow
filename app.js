@@ -1,6 +1,4 @@
 const storageKey = "task-flow.tasks.v1";
-const allList = { id: "all", name: "전체 할 일" };
-const defaultLists = [{ id: "assigned", name: "담당 할 일" }, { id: "requested", name: "요청 할 일" }];
 const emptyMessages = {
   all: "이 카테고리에 할 일이 없어요.",
   active: "진행 중인 할 일이 없어요.",
@@ -8,13 +6,9 @@ const emptyMessages = {
 };
 const form = document.querySelector("#add-form");
 const input = document.querySelector("#task-input");
-const taskScope = document.querySelector("#task-scope");
-const taskScopeField = document.querySelector("#task-scope-field");
 const categoryToggle = document.querySelector("#category-toggle");
 const categoryDialog = document.querySelector("#category-dialog");
 const categoryForm = document.querySelector("#category-form");
-const categoryScope = document.querySelector("#category-scope");
-const categoryScopeField = document.querySelector("#category-scope-field");
 const categoryInput = document.querySelector("#category-input");
 const categoryCancel = document.querySelector("#category-cancel");
 const moveDialog = document.querySelector("#move-dialog");
@@ -25,8 +19,23 @@ const groups = document.querySelector("#category-groups");
 const pageTitle = document.querySelector("#page-title");
 const remaining = document.querySelector("#remaining");
 const storageWarning = document.querySelector("#storage-warning");
-const storageNote = document.querySelector("#storage-note");
 const announcement = document.querySelector("#announcement");
+const workspace = document.querySelector("#workspace");
+const taskPanel = document.querySelector("#task-panel");
+const emptyLists = document.querySelector("#empty-lists");
+const emptyListAdd = document.querySelector("#empty-list-add");
+const authPanel = document.querySelector("#auth-panel");
+const authTitle = document.querySelector("#auth-title");
+const authMessage = document.querySelector("#auth-message");
+const authRetry = document.querySelector("#auth-retry");
+const authForm = document.querySelector("#auth-form");
+const authSubmit = document.querySelector("#auth-submit");
+const setupField = document.querySelector("#setup-field");
+const setupCode = document.querySelector("#setup-code");
+const accountPassword = document.querySelector("#account-password");
+const signOut = document.querySelector("#sign-out");
+const importNote = document.querySelector("#import-note");
+const importButton = document.querySelector("#import-legacy");
 const navigation = document.querySelector("#task-navigation");
 const editableListContainer = document.querySelector("#editable-lists");
 const listToggle = document.querySelector("#list-toggle");
@@ -42,18 +51,21 @@ const listDeleteDetail = document.querySelector("#list-delete-detail");
 const filters = [...document.querySelectorAll("[data-filter]")];
 const today = document.querySelector("#today");
 
-let currentView = "all";
+let currentView = "";
 let currentFilter = "all";
-const { tasks, categories, customLists, deletedDefaultLists } = readState();
+let lists = [];
+let tasks = [];
+let categories = [];
+let mutating = false;
+let authGeneration = 0;
+let stateGeneration = 0;
+let lastState = "";
+let legacyData;
 const collapsedGroups = new Set();
 let listPendingDeletion;
 
-function activeLists() {
-  return [allList, ...defaultLists.filter((list) => !deletedDefaultLists.has(list.id)), ...customLists];
-}
-
 function listName(id) {
-  return activeLists().find((list) => list.id === id)?.name;
+  return lists.find((list) => list.id === id)?.name;
 }
 
 function updateDate() {
@@ -72,53 +84,86 @@ function updateDate() {
 function showStorageWarning(message) {
   storageWarning.textContent = message;
   storageWarning.hidden = !message;
-  storageNote.hidden = Boolean(message);
 }
 
-function readState() {
+function readLegacy() {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
-    const state = Array.isArray(saved) ? { tasks: saved, categories: [] } : saved;
-    if (!Array.isArray(state?.tasks) || !Array.isArray(state.categories)) {
-      throw new TypeError("Invalid task list");
-    }
-
-    const customLists = Array.isArray(state.lists) ? state.lists.filter((list) =>
-      list && typeof list.id === "string" && list.id.startsWith("list-") &&
-      typeof list.name === "string" && list.name.trim()
-    ) : [];
-    const deletedDefaultLists = new Set(defaultLists
-      .map((list) => list.id)
-      .filter((id) => Array.isArray(state.deletedDefaultLists) && state.deletedDefaultLists.includes(id)));
-    const scopeIds = new Set([allList, ...defaultLists, ...customLists].map((list) => list.id));
-    const categories = state.categories.filter((category) =>
-      category && typeof category.id === "string" &&
-      typeof category.name === "string" && scopeIds.has(category.scope)
-    );
-    const tasks = state.tasks.filter((task) =>
-      task && typeof task.id === "string" &&
-      typeof task.title === "string" && typeof task.done === "boolean"
-    ).map((task) => {
-      const scope = scopeIds.has(task.scope) ? task.scope : "assigned";
-      const category = categories.find((item) => item.scope === scope && item.id === task.categoryId);
-      return { ...task, scope, categoryId: category?.id ?? "" };
-    });
-    for (const id of deletedDefaultLists) moveListContents(tasks, categories, id);
-    return { tasks, categories, customLists, deletedDefaultLists };
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    const data = Array.isArray(saved) ? { tasks: saved } : saved;
+    return data && [data.tasks, data.categories, data.lists].some((items) => Array.isArray(items) && items.length)
+      ? data : null;
   } catch {
-    showStorageWarning("저장된 목록을 불러올 수 없어요.");
-    return { tasks: [], categories: [], customLists: [], deletedDefaultLists: new Set() };
+    return null;
   }
 }
 
-function saveState() {
+async function request(path, data) {
+  const options = { cache: "no-store" };
+  if (data !== undefined) {
+    options.method = "POST";
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(data);
+  }
+  const response = await fetch(`api/${path}`, options);
+  const payload = await response.json();
+  if (!response.ok) {
+    throw Object.assign(new Error(payload.error), { status: response.status });
+  }
+  return payload;
+}
+
+function setData(state) {
+  lastState = JSON.stringify(state);
+  if (JSON.stringify(lists) !== JSON.stringify(state.lists)) {
+    lists = state.lists;
+    renderEditableLists();
+  }
+  tasks = state.tasks;
+  categories = state.categories;
+}
+
+function renderState(preferred = currentView) {
+  const view = listName(preferred) ? preferred : (lists[0]?.id ?? "");
+  if (view === currentView) render();
+  else setView(view);
+}
+
+function showActionError(message) {
+  const modal = document.querySelector("dialog[open]");
+  if (!modal) {
+    showStorageWarning(message);
+    return;
+  }
+  let error = modal.querySelector(".dialog-error");
+  if (!error) {
+    error = document.createElement("p");
+    error.className = "dialog-error";
+    error.setAttribute("role", "status");
+    modal.querySelector(".dialog-actions").before(error);
+  }
+  error.textContent = message;
+}
+
+async function mutate(data, onSuccess = renderState) {
+  if (mutating) return false;
+  mutating = true;
+  stateGeneration++;
+  workspace.setAttribute("aria-busy", "true");
   try {
-    localStorage.setItem(storageKey, JSON.stringify({
-      tasks, categories, lists: customLists, deletedDefaultLists: [...deletedDefaultLists],
-    }));
+    setData(await request("actions", data));
     showStorageWarning("");
-  } catch {
-    showStorageWarning("변경 사항을 저장할 수 없어요. 새로고침하면 변경 사항이 사라질 수 있어요.");
+    onSuccess();
+    return true;
+  } catch (error) {
+    if (error.status === 401) {
+      showAuth({ configured: true }, "다시 로그인해 주세요.");
+    } else {
+      showActionError(error.status ? error.message : "저장 여부를 확인할 수 없어요. 연결을 확인해 주세요.");
+    }
+    return false;
+  } finally {
+    mutating = false;
+    workspace.removeAttribute("aria-busy");
   }
 }
 
@@ -126,16 +171,8 @@ function newId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 }
 
-function syncScopeOptions() {
-  for (const select of [taskScope, categoryScope]) {
-    const previous = select.value;
-    select.replaceChildren(...activeLists().map((list) => new Option(list.name, list.id)));
-    if ([...select.options].some((option) => option.value === previous)) select.value = previous;
-  }
-}
-
 function renderEditableLists() {
-  editableListContainer.replaceChildren(...activeLists().slice(1).map((list) => {
+  editableListContainer.replaceChildren(...lists.map((list) => {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.view = list.id;
@@ -157,14 +194,9 @@ function setView(view) {
   currentView = view;
   currentFilter = "all";
   listMenu.open = false;
-  listMenu.hidden = view === allList.id;
-  const showScope = view === "all" && activeLists().length > 1;
-  taskScopeField.hidden = !showScope;
-  categoryScopeField.hidden = !showScope;
-  taskScope.value = view;
   render();
   const tabs = navigation.querySelector(".view-tabs");
-  if (tabs.scrollWidth > tabs.clientWidth) {
+  if (view && tabs.scrollWidth > tabs.clientWidth) {
     const bounds = tabs.getBoundingClientRect();
     const active = tabs.querySelector('[aria-current="true"]').getBoundingClientRect();
     if (active.left < bounds.left) tabs.scrollLeft += active.left - bounds.left - 4;
@@ -172,34 +204,13 @@ function setView(view) {
   }
 }
 
-function moveListContents(tasks, categories, deletedId) {
-  const categoryIds = new Map();
-  for (const category of categories.filter((item) => item.scope === deletedId)) {
-    const existing = categories.find((item) => item.scope === allList.id && item.name === category.name);
-    if (existing) {
-      categoryIds.set(category.id, existing.id);
-      categories.splice(categories.indexOf(category), 1);
-    } else {
-      category.scope = allList.id;
-    }
-  }
-  for (const task of tasks.filter((item) => item.scope === deletedId)) {
-    task.scope = allList.id;
-    task.categoryId = categoryIds.get(task.categoryId) ?? task.categoryId;
-  }
-}
-
-function deleteList(list) {
-  moveListContents(tasks, categories, list.id);
-  const customIndex = customLists.indexOf(list);
-  if (customIndex >= 0) customLists.splice(customIndex, 1);
-  else deletedDefaultLists.add(list.id);
-  saveState();
-  renderEditableLists();
-  syncScopeOptions();
-  setView("all");
-  navigation.querySelector('[aria-current="true"]').focus();
-  announcement.textContent = `${list.name} 목록을 삭제했어요.`;
+async function deleteList(list) {
+  const deleted = await mutate({ action: "deleteList", id: list.id }, () => {
+    renderState();
+    (navigation.querySelector('[aria-current="true"]') ?? emptyListAdd).focus();
+    announcement.textContent = `${list.name} 목록과 그 안의 할 일을 삭제했어요.`;
+  });
+  if (!deleted && !workspace.hidden) listMenuTrigger.focus();
 }
 
 function matchesStatus(task) {
@@ -207,6 +218,10 @@ function matchesStatus(task) {
 }
 
 function renderAfterTaskChange(row, control) {
+  if (!row.isConnected) {
+    renderState();
+    return;
+  }
   const id = row.dataset.id;
   const group = row.closest("details");
   const groupId = group.dataset.group;
@@ -224,15 +239,17 @@ function renderAfterTaskChange(row, control) {
 }
 
 function moveTask(task, row, categoryId) {
-  task.categoryId = categoryId;
-  collapsedGroups.delete(`${currentView}:${categoryId}`);
-  saveState();
-  renderAfterTaskChange(row, ".move-handle");
-  const name = categories.find((category) => category.id === categoryId)?.name ?? "미분류 할 일";
-  announcement.textContent = `${task.title}: ${name}(으)로 이동했어요.`;
+  return mutate({ action: "moveTask", id: task.id, categoryId }, () => {
+    if (moveDialog.open) moveDialog.close();
+    collapsedGroups.delete(`${task.scope}:${categoryId}`);
+    renderAfterTaskChange(row, ".move-handle");
+    const name = categories.find((category) => category.id === categoryId)?.name ?? "미분류 할 일";
+    announcement.textContent = `${task.title}: ${name}(으)로 이동했어요.`;
+  });
 }
 
 function openMoveDialog(task, row) {
+  moveDialog.querySelector(".dialog-error")?.remove();
   moveTaskName.textContent = task.title;
   const options = [{ id: "", name: "미분류 할 일" }, ...categories.filter((category) => category.scope === task.scope)];
   moveOptions.replaceChildren(...options.map((category) => {
@@ -243,10 +260,7 @@ function openMoveDialog(task, row) {
       button.setAttribute("aria-current", "true");
       button.disabled = true;
     } else {
-      button.addEventListener("click", () => {
-        moveDialog.close();
-        moveTask(task, row, category.id);
-      });
+      button.addEventListener("click", () => moveTask(task, row, category.id));
     }
     return button;
   }));
@@ -365,7 +379,7 @@ function enableDrag(handle, task, row) {
   return () => dragged;
 }
 
-function createTaskRow(task, uncategorized) {
+function createTaskRow(task) {
   const row = document.createElement("li");
   row.className = "task";
   row.dataset.id = task.id;
@@ -375,10 +389,12 @@ function createTaskRow(task, uncategorized) {
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.checked = task.done;
-  checkbox.addEventListener("change", () => {
-    task.done = checkbox.checked;
-    saveState();
-    renderAfterTaskChange(row, 'input[type="checkbox"]');
+  checkbox.addEventListener("change", async () => {
+    checkbox.disabled = true;
+    const saved = await mutate({ action: "setDone", id: task.id, done: checkbox.checked },
+      () => renderAfterTaskChange(row, 'input[type="checkbox"]'));
+    if (!saved) checkbox.checked = task.done;
+    checkbox.disabled = false;
   });
 
   const title = document.createElement("span");
@@ -388,12 +404,6 @@ function createTaskRow(task, uncategorized) {
   text.className = "task-text";
   text.append(title);
 
-  if (currentView === "all" && uncategorized && task.scope !== allList.id) {
-    const scope = document.createElement("span");
-    scope.className = "scope-label";
-    scope.textContent = listName(task.scope);
-    text.append(scope);
-  }
   label.append(checkbox, text);
   row.append(label);
 
@@ -407,9 +417,7 @@ function createTaskRow(task, uncategorized) {
   remove.textContent = "삭제";
   remove.setAttribute("aria-label", `${task.title} 삭제`);
   remove.addEventListener("click", () => {
-    tasks.splice(tasks.indexOf(task), 1);
-    saveState();
-    renderAfterTaskChange(row, ".delete-button");
+    mutate({ action: "deleteTask", id: task.id }, () => renderAfterTaskChange(row, ".delete-button"));
   });
   row.append(remove);
   return row;
@@ -434,12 +442,6 @@ function createGroup(category, groupTasks) {
   name.className = "group-name";
   name.textContent = category?.name ?? "미분류 할 일";
   summary.append(name);
-  if (currentView === "all" && category) {
-    const scope = document.createElement("span");
-    scope.className = "scope-label";
-    scope.textContent = listName(category.scope);
-    summary.append(scope);
-  }
   const count = document.createElement("span");
   count.className = "group-count";
   const completed = groupTasks.filter((task) => task.done).length;
@@ -451,7 +453,7 @@ function createGroup(category, groupTasks) {
   if (visibleTasks.length) {
     const list = document.createElement("ul");
     list.className = "task-list";
-    list.append(...visibleTasks.map((task) => createTaskRow(task, !category)));
+    list.append(...visibleTasks.map(createTaskRow));
     group.append(list);
   } else {
     const empty = document.createElement("p");
@@ -468,19 +470,22 @@ function render() {
     if (currentView === view) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
     button.querySelector(".view-count").textContent =
-      tasks.filter((task) => !task.done && (view === "all" || view === task.scope)).length;
+      tasks.filter((task) => !task.done && view === task.scope).length;
   }
 
   for (const button of filters) {
     button.setAttribute("aria-pressed", String(button.dataset.filter === currentFilter));
   }
 
-  pageTitle.textContent = listName(currentView);
-  const visibleTasks = tasks.filter((task) => currentView === "all" || task.scope === currentView);
+  const name = listName(currentView);
+  pageTitle.textContent = name ?? "내 할 일";
+  taskPanel.hidden = !name;
+  emptyLists.hidden = Boolean(name);
+  remaining.hidden = !name;
+  listMenu.hidden = !name;
+  const visibleTasks = tasks.filter((task) => task.scope === currentView);
   remaining.textContent = `남은 할 일 ${visibleTasks.filter((task) => !task.done).length}개`;
-  const visibleCategories = categories.filter((category) =>
-    currentView === "all" || category.scope === currentView
-  );
+  const visibleCategories = categories.filter((category) => category.scope === currentView);
   groups.replaceChildren(
     createGroup(null, visibleTasks.filter((task) => !task.categoryId)),
     ...visibleCategories.map((category) =>
@@ -492,7 +497,6 @@ function render() {
 input.addEventListener("input", () => input.setCustomValidity(""));
 moveCancel.addEventListener("click", () => moveDialog.close());
 categoryInput.addEventListener("input", () => categoryInput.setCustomValidity(""));
-categoryScope.addEventListener("change", () => categoryInput.setCustomValidity(""));
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -502,19 +506,21 @@ form.addEventListener("submit", (event) => {
     input.reportValidity();
     return;
   }
-  tasks.unshift({ id: newId(), title, done: false, scope: taskScope.value, categoryId: "" });
-  collapsedGroups.delete(`${currentView}:`);
-  saveState();
-  input.value = "";
-  if (currentFilter === "done") currentFilter = "all";
-  render();
-  input.focus();
+  const scope = currentView;
+  const draft = input.value;
+  mutate({ action: "addTask", id: newId(), title, scope }, () => {
+    collapsedGroups.delete(`${scope}:`);
+    if (input.value === draft) input.value = "";
+    if (currentView === scope && currentFilter === "done") currentFilter = "all";
+    renderState();
+  });
 });
 
 categoryToggle.addEventListener("click", () => {
+  if (mutating) return;
   categoryForm.reset();
   categoryInput.setCustomValidity("");
-  categoryScope.value = taskScope.value;
+  categoryDialog.querySelector(".dialog-error")?.remove();
   categoryDialog.showModal();
 });
 categoryCancel.addEventListener("click", () => categoryDialog.close());
@@ -522,7 +528,7 @@ categoryCancel.addEventListener("click", () => categoryDialog.close());
 categoryForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const name = categoryInput.value.trim();
-  const scope = categoryScope.value;
+  const scope = currentView;
   if (!name) {
     categoryInput.setCustomValidity("카테고리 이름을 입력해 주세요.");
     categoryInput.reportValidity();
@@ -534,12 +540,11 @@ categoryForm.addEventListener("submit", (event) => {
     return;
   }
 
-  const id = newId();
-  categories.push({ id, name, scope });
-  saveState();
-  categoryDialog.close();
-  render();
-  announcement.textContent = `${name} 카테고리를 추가했어요.`;
+  mutate({ action: "addCategory", id: newId(), name, scope }, () => {
+    categoryDialog.close();
+    renderState();
+    announcement.textContent = `${name} 카테고리를 추가했어요.`;
+  });
 });
 
 navigation.addEventListener("click", (event) => {
@@ -547,11 +552,15 @@ navigation.addEventListener("click", (event) => {
   if (button) setView(button.dataset.view);
 });
 
-listToggle.addEventListener("click", () => {
+function openListDialog() {
+  if (mutating) return;
   listForm.reset();
   listNameInput.setCustomValidity("");
+  listDialog.querySelector(".dialog-error")?.remove();
   listDialog.showModal();
-});
+}
+listToggle.addEventListener("click", openListDialog);
+emptyListAdd.addEventListener("click", openListDialog);
 listCancel.addEventListener("click", () => listDialog.close());
 listNameInput.addEventListener("input", () => listNameInput.setCustomValidity(""));
 listForm.addEventListener("submit", (event) => {
@@ -562,28 +571,27 @@ listForm.addEventListener("submit", (event) => {
     listNameInput.reportValidity();
     return;
   }
-  if (activeLists().some((list) => list.name === name)) {
+  if (lists.some((list) => list.name === name)) {
     listNameInput.setCustomValidity("같은 이름의 목록이 있어요.");
     listNameInput.reportValidity();
     return;
   }
   const id = `list-${newId()}`;
-  customLists.push({ id, name });
-  saveState();
-  listDialog.close();
-  renderEditableLists();
-  syncScopeOptions();
-  setView(id);
-  navigation.querySelector('[aria-current="true"]').focus();
-  announcement.textContent = `${name} 목록을 추가했어요.`;
+  mutate({ action: "addList", id, name }, () => {
+    listDialog.close();
+    setView(id);
+    navigation.querySelector('[aria-current="true"]').focus();
+    announcement.textContent = `${name} 목록을 추가했어요.`;
+  });
 });
 
 listDelete.addEventListener("click", () => {
-  const list = activeLists().find((item) => item.id === currentView);
-  if (!list || list.id === allList.id) return;
+  const list = lists.find((item) => item.id === currentView);
+  if (!list || mutating) return;
   listPendingDeletion = list;
   listMenu.open = false;
-  listDeleteDetail.textContent = `‘${list.name}’ 목록을 삭제하면 안에 있는 할 일과 카테고리가 전체 할 일로 이동해요.`;
+  const count = tasks.filter((task) => task.scope === list.id).length;
+  listDeleteDetail.textContent = `‘${list.name}’ 목록의 할 일 ${count}개와 카테고리가 모두 삭제돼요. 삭제한 내용은 되돌릴 수 없어요.`;
   listDeleteDialog.returnValue = "";
   listDeleteDialog.showModal();
 });
@@ -614,7 +622,122 @@ for (const button of filters) {
   });
 }
 
+function showAuth(session, message) {
+  authGeneration++;
+  workspace.hidden = true;
+  signOut.hidden = true;
+  authPanel.hidden = false;
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  setData({ lists: [], tasks: [], categories: [] });
+  setView("");
+  collapsedGroups.clear();
+  input.value = "";
+  showStorageWarning("");
+  authForm.reset();
+  const setup = session?.configured === false;
+  authTitle.textContent = setup ? "계정 설정" : "로그인";
+  authForm.hidden = !session;
+  authRetry.hidden = Boolean(session);
+  setupField.hidden = !setup;
+  setupCode.required = setup;
+  accountPassword.autocomplete = setup ? "new-password" : "current-password";
+  authSubmit.textContent = setup ? "계정 설정" : "로그인";
+  authMessage.textContent = message ?? (setup
+    ? "초기 설정 코드와 새 비밀번호를 입력해 주세요."
+    : "로그인하면 저장된 할 일을 볼 수 있어요.");
+}
+
+async function openWorkspace() {
+  const state = await request("state");
+  setData(state);
+  workspace.hidden = false;
+  signOut.hidden = false;
+  authPanel.hidden = true;
+  authForm.reset();
+  renderState();
+  legacyData = readLegacy();
+  importNote.hidden = !legacyData;
+}
+
+async function start() {
+  authRetry.disabled = true;
+  try {
+    const session = await request("session");
+    if (session.authenticated) await openWorkspace();
+    else showAuth(session);
+  } catch {
+    showAuth(null, "서버에 연결할 수 없어요.");
+  } finally {
+    authRetry.disabled = false;
+  }
+}
+
+authRetry.addEventListener("click", start);
+authForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (authSubmit.disabled) return;
+  authSubmit.disabled = true;
+  try {
+    await request("session", { password: accountPassword.value, setupCode: setupCode.value });
+    await openWorkspace();
+  } catch (error) {
+    authMessage.textContent = error.status ? error.message : "서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.";
+  } finally {
+    authSubmit.disabled = false;
+  }
+});
+
+signOut.addEventListener("click", async () => {
+  if (mutating || signOut.disabled) return;
+  signOut.disabled = true;
+  try {
+    await request("logout", {});
+    showAuth({ configured: true });
+  } catch (error) {
+    if (error.status === 401) showAuth({ configured: true });
+    else showStorageWarning("로그아웃하지 못했어요. 연결을 확인해 주세요.");
+  } finally {
+    signOut.disabled = false;
+  }
+});
+
+importButton.addEventListener("click", () => {
+  if (!legacyData) return;
+  mutate({ action: "import", legacy: legacyData }, () => {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // The server tracks previously imported IDs even if browser storage is read-only.
+    }
+    legacyData = null;
+    importNote.hidden = true;
+    renderState(lists.find((list) => list.id === "list-legacy-archive")?.id ?? currentView);
+    announcement.textContent = "이 브라우저의 할 일을 가져왔어요.";
+  });
+});
+
+let refreshing = false;
+async function refresh() {
+  if (workspace.hidden || document.hidden || mutating || refreshing || document.querySelector("dialog[open]")) return;
+  const authAtStart = authGeneration;
+  const stateAtStart = stateGeneration;
+  refreshing = true;
+  try {
+    const state = await request("state");
+    if (authAtStart !== authGeneration || stateAtStart !== stateGeneration || document.querySelector("dialog[open]")) return;
+    if (JSON.stringify(state) !== lastState) {
+      setData(state);
+      renderState();
+    }
+  } catch (error) {
+    if (error.status === 401 && authAtStart === authGeneration && !mutating) showAuth({ configured: true }, "다시 로그인해 주세요.");
+  } finally {
+    refreshing = false;
+  }
+}
+
+window.addEventListener("focus", refresh);
+document.addEventListener("visibilitychange", refresh);
+window.setInterval(refresh, 20000);
 updateDate();
-renderEditableLists();
-syncScopeOptions();
-setView("all");
+start();
