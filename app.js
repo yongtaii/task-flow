@@ -22,6 +22,7 @@ const categorySettingsStatus = document.querySelector("#category-settings-status
 const categorySettingsRow = document.querySelector("#category-settings-row");
 const categorySettingsAdd = document.querySelector("#category-settings-add");
 const categorySettingsClose = document.querySelector("#category-settings-close");
+const categorySettingsDelete = document.querySelector("#category-settings-delete");
 const categoryDialog = document.querySelector("#category-dialog");
 const categoryForm = document.querySelector("#category-form");
 const categoryInput = document.querySelector("#category-input");
@@ -30,10 +31,6 @@ const categoryDeleteDialog = document.querySelector("#category-delete-dialog");
 const categoryDeleteForm = document.querySelector("#category-delete-form");
 const categoryDeleteDetail = document.querySelector("#category-delete-detail");
 const categoryDeleteCancel = document.querySelector("#category-delete-cancel");
-const editDialog = document.querySelector("#edit-task-dialog");
-const editForm = document.querySelector("#edit-task-form");
-const editInput = document.querySelector("#edit-task-input");
-const editCancel = document.querySelector("#edit-task-cancel");
 const moveDialog = document.querySelector("#move-dialog");
 const moveTaskName = document.querySelector("#move-task-name");
 const moveOptions = document.querySelector("#move-options");
@@ -65,6 +62,7 @@ const listEditSelection = document.querySelector("#list-edit-selection");
 const listCancel = document.querySelector("#list-cancel");
 const listMenu = document.querySelector("#list-menu");
 const listMenuTrigger = document.querySelector("#list-menu-trigger");
+const listMenuClose = document.querySelector("#list-menu-close");
 const listRename = document.querySelector("#list-rename");
 const listOrder = document.querySelector("#list-order");
 const listOrderDialog = document.querySelector("#list-order-dialog");
@@ -97,8 +95,7 @@ let legacyData;
 const collapsedGroups = new Set();
 let completedPendingDeletion;
 let categoryPendingDeletion;
-let taskPendingEdit;
-let categoryPendingRename;
+let sectionDrag;
 let taskDragging = false;
 let listSwipe;
 
@@ -298,7 +295,7 @@ function renderListOrder(focusId, direction) {
 function setView(view, filter = "active") {
   currentView = view;
   currentFilter = filter;
-  listMenu.hidePopover();
+  listMenu.close();
   render();
   revealActiveList();
 }
@@ -351,7 +348,7 @@ function moveTask(task, row, categoryId) {
   return mutate({ action: "moveTask", id: task.id, categoryId }, () => {
     if (moveDialog.open) moveDialog.close();
     collapsedGroups.delete(`${task.scope}:${categoryId}`);
-    renderAfterTaskChange(row, ".task-menu > summary");
+    renderAfterTaskChange(row, ".task-title");
     const name = categories.find((category) => category.id === categoryId)?.name ?? "미분류 할 일";
     announcement.textContent = `${task.title}: ${name}(으)로 이동했어요.`;
   });
@@ -374,62 +371,73 @@ function openMoveDialog(task, row) {
     }
     return button;
   }));
-  row.querySelector(".task-menu > summary").focus({ preventScroll: true });
+  row.querySelector(".task-title").focus({ preventScroll: true });
   moveDialog.showModal();
 }
 
-function createTaskMenu(task, row, canMove) {
-  const menu = document.createElement("details");
-  menu.className = "list-menu task-menu";
-  const trigger = document.createElement("summary");
-  trigger.setAttribute("aria-label", `${task.title} 관리`);
-  trigger.textContent = "⋯";
-  const actions = document.createElement("div");
-  actions.className = "item-menu-options";
-  const edit = document.createElement("button");
-  edit.type = "button";
-  edit.className = "text-button";
-  edit.textContent = "제목 수정";
-  edit.addEventListener("click", () => {
-    if (mutating) return;
-    menu.open = false;
-    taskPendingEdit = { task, row };
-    editInput.setCustomValidity("");
-    editInput.value = task.title;
-    editDialog.querySelector(".dialog-error")?.remove();
-    editDialog.showModal();
-  });
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "text-button delete-button";
-  remove.textContent = "삭제";
-  remove.addEventListener("click", () => {
-    menu.open = false;
-    trigger.focus();
-    mutate({ action: "deleteTask", id: task.id }, () => renderAfterTaskChange(row, ".task-menu > summary"));
-  });
-  actions.append(edit);
-  if (canMove) {
-    const move = document.createElement("button");
-    move.type = "button";
-    move.className = "text-button";
-    move.textContent = "이동";
-    move.setAttribute("aria-haspopup", "dialog");
-    move.setAttribute("aria-controls", "move-dialog");
-    move.addEventListener("click", () => {
-      if (mutating) return;
-      menu.open = false;
-      openMoveDialog(task, row);
-    });
-    actions.append(move);
+function editTaskTitle(task, row, titleButton) {
+  if (mutating || taskDragging) return;
+
+  const editor = document.createElement("span");
+  editor.className = "task-title task-title-editor";
+  editor.contentEditable = "plaintext-only";
+  editor.setAttribute("role", "textbox");
+  editor.setAttribute("aria-label", "할 일 제목");
+  editor.setAttribute("enterkeyhint", "done");
+  editor.textContent = task.title;
+  titleButton.hidden = true;
+  titleButton.after(editor);
+  editor.focus();
+  document.getSelection()?.collapse(editor, editor.childNodes.length);
+
+  let saving = false;
+
+  function closeEditor(restoreFocus) {
+    editor.remove();
+    titleButton.hidden = false;
+    if (restoreFocus) titleButton.focus();
   }
-  actions.append(remove);
-  menu.append(trigger, actions);
-  return menu;
+
+  async function saveTitle(restoreFocus) {
+    if (saving || !editor.isConnected) return;
+    const title = editor.innerText.replace(/\s*[\r\n]+\s*/g, " ").trim();
+    if (!title || title.length > 160) {
+      announcement.textContent = "할 일 제목을 1~160자로 입력해 주세요.";
+      if (!restoreFocus) closeEditor(false);
+      return;
+    }
+    if (title === task.title) {
+      closeEditor(restoreFocus);
+      return;
+    }
+
+    saving = true;
+    await mutate({ action: "editTask", id: task.id, title }, () => {
+      if (restoreFocus && editor === document.activeElement) renderAfterTaskChange(row, ".task-title");
+      else renderState();
+      announcement.textContent = "할 일 제목을 저장했어요.";
+    });
+    saving = false;
+  }
+
+  editor.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveTitle(true);
+    } else if (event.key === "Escape" && !saving) {
+      event.preventDefault();
+      closeEditor(true);
+    }
+  });
+  editor.addEventListener("blur", () => saveTitle(false));
 }
 
 function enableTaskDrag(surface, task, row) {
+  let dragged = false;
+
   function startGesture(startEvent, startPoint, touch) {
+    dragged = false;
     if (mutating || taskDragging) return;
 
     const listeners = new AbortController();
@@ -445,6 +453,7 @@ function enableTaskDrag(surface, task, row) {
     let destinations = [];
     let target;
     let moved = false;
+    let held = false;
 
     function updatePreview() {
       preview.style.left = `${Math.max(4, Math.min(x + 12, innerWidth - preview.offsetWidth - 4))}px`;
@@ -478,7 +487,12 @@ function enableTaskDrag(surface, task, row) {
         return;
       }
       taskDragging = true;
+      dragged = true;
+      held = true;
       listSwipe = undefined;
+    }
+
+    function showDrag() {
       topInset = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
       row.classList.add("dragging");
       destinations = [...groups.children].filter((group) =>
@@ -494,7 +508,6 @@ function enableTaskDrag(surface, task, row) {
       preview.textContent = task.title;
       preview.setAttribute("aria-hidden", "true");
       document.body.append(preview);
-      updatePreview();
       frame = requestAnimationFrame(scrollAtEdge);
     }
 
@@ -503,30 +516,36 @@ function enableTaskDrag(surface, task, row) {
       y = point.clientY;
       if (Math.hypot(x - startX, y - startY) >= (touch ? 10 : 6)) {
         moved = true;
-        if (!preview) {
-          if (touch) finish();
-          else beginDrag();
+        if (!held) {
+          if (touch) {
+            finish();
+            return;
+          }
+          beginDrag();
         }
       }
-      if (!preview) return;
+      if (!held) return;
       if (event.cancelable) event.preventDefault();
-      updatePreview();
+      if (moved) {
+        if (!preview) showDrag();
+        updatePreview();
+      }
     }
 
     function finish(event, point) {
       clearTimeout(timer);
       listeners.abort();
-      if (!preview) return;
+      if (!held) return;
       if (point) {
         if (event.cancelable) event.preventDefault();
         x = point.clientX;
         y = point.clientY;
-        updatePreview();
+        if (preview) updatePreview();
       }
       cancelAnimationFrame(frame);
       destinations.forEach((destination) => destination.classList.remove("drop-available", "drop-target"));
       uncategorizedDrop.hidden = true;
-      preview.remove();
+      preview?.remove();
       row.classList.remove("dragging");
       taskDragging = false;
       if (!point || !row.isConnected) return;
@@ -558,6 +577,12 @@ function enableTaskDrag(surface, task, row) {
     }
   }
 
+  surface.addEventListener("click", (event) => {
+    if (dragged && event.detail > 0) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  });
   surface.addEventListener("pointerdown", (event) => {
     if (event.pointerType !== "touch" && event.isPrimary && event.button === 0) {
       startGesture(event, event, false);
@@ -587,7 +612,8 @@ function createTaskRow(task) {
     checkbox.disabled = false;
   });
 
-  const title = document.createElement("span");
+  const title = document.createElement("button");
+  title.type = "button";
   title.className = "task-title";
   title.textContent = task.title;
   const text = document.createElement("span");
@@ -599,11 +625,11 @@ function createTaskRow(task) {
 
   const canMove = categories.some((category) => category.scope === task.scope);
   if (canMove) {
-    text.classList.add("movable-task-text");
-    enableTaskDrag(text, task, row);
+    title.classList.add("movable-task-text");
+    enableTaskDrag(title, task, row);
   }
 
-  row.append(createTaskMenu(task, row, canMove));
+  title.addEventListener("click", () => editTaskTitle(task, row, title));
   return row;
 }
 
@@ -634,7 +660,7 @@ function createGroup(category, groupTasks) {
     list.className = "task-list";
     list.append(...visibleTasks.map(createTaskRow));
     group.append(list);
-  } else {
+  } else if (currentFilter === "done") {
     const empty = document.createElement("p");
     empty.className = "group-empty";
     empty.textContent = emptyMessages[currentFilter];
@@ -703,6 +729,7 @@ floatingMenu.addEventListener("click", (event) => {
 });
 
 taskToggle.addEventListener("click", () => {
+  if (mutating) return;
   floatingMenu.close();
   form.reset();
   input.setCustomValidity("");
@@ -713,33 +740,6 @@ taskCancel.addEventListener("click", () => taskDialog.close());
 
 moveCancel.addEventListener("click", () => moveDialog.close());
 categoryInput.addEventListener("input", () => categoryInput.setCustomValidity(""));
-editInput.addEventListener("input", () => editInput.setCustomValidity(""));
-editCancel.addEventListener("click", () => editDialog.close());
-editDialog.addEventListener("close", () => {
-  taskPendingEdit?.row.querySelector(".task-menu > summary")?.focus();
-  taskPendingEdit = undefined;
-});
-
-editForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const pending = taskPendingEdit;
-  if (!pending) return;
-  const title = editInput.value.trim();
-  if (!title) {
-    editInput.setCustomValidity("할 일 제목을 입력해 주세요.");
-    editInput.reportValidity();
-    return;
-  }
-  if (title === pending.task.title) {
-    editDialog.close();
-    return;
-  }
-  mutate({ action: "editTask", id: pending.task.id, title }, () => {
-    editDialog.close();
-    renderAfterTaskChange(pending.row, ".task-menu > summary");
-    announcement.textContent = "할 일 제목을 저장했어요.";
-  });
-});
 
 function openCategoryDeleteDialog(category) {
   if (mutating) return;
@@ -747,7 +747,7 @@ function openCategoryDeleteDialog(category) {
   categoryPendingDeletion = category;
   categoryDeleteDetail.textContent = count
     ? `‘${category.name}’을 삭제하면 할 일 ${count}개가 미분류로 이동해요.`
-    : `‘${category.name}’ 카테고리를 삭제할까요?`;
+    : `‘${category.name}’ 섹션을 삭제할까요?`;
   categoryDeleteDialog.querySelector(".dialog-error")?.remove();
   categoryDeleteDialog.showModal();
 }
@@ -765,7 +765,7 @@ categoryDeleteForm.addEventListener("submit", (event) => {
     collapsedGroups.delete(`${category.scope}:${category.id}`);
     collapsedGroups.delete(`${category.scope}:`);
     renderState();
-    const message = `${category.name} 카테고리를 삭제했어요.`;
+    const message = `${category.name} 섹션을 삭제했어요.`;
     if (categorySettings.open) {
       renderCategorySettings();
       categorySettingsAdd.focus();
@@ -793,75 +793,133 @@ form.addEventListener("submit", (event) => {
   });
 });
 
-function openCategoryDialog(category) {
+function openCategoryDialog() {
   if (mutating) return;
-  categoryPendingRename = category;
   categoryForm.reset();
-  categoryDialog.querySelector("h2").textContent = category ? "카테고리 이름 변경" : "카테고리 추가";
-  categoryForm.querySelector('[type="submit"]').textContent = category ? "저장" : "추가";
-  if (category) categoryInput.value = category.name;
   categoryInput.setCustomValidity("");
   categoryDialog.querySelector(".dialog-error")?.remove();
   categoryDialog.showModal();
-  if (category) categoryInput.select();
 }
 categoryCancel.addEventListener("click", () => categoryDialog.close());
 
 categoryForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const name = categoryInput.value.trim();
-  const pending = categoryPendingRename;
-  const scope = pending?.scope ?? currentView;
+  const scope = currentView;
   if (!name) {
-    categoryInput.setCustomValidity("카테고리 이름을 입력해 주세요.");
+    categoryInput.setCustomValidity("섹션 이름을 입력해 주세요.");
     categoryInput.reportValidity();
     return;
   }
-  if (categories.some((category) => category.scope === scope && category.name === name && category.id !== pending?.id)) {
-    categoryInput.setCustomValidity("이 목록에 같은 이름의 카테고리가 있어요.");
+  if (categories.some((category) => category.scope === scope && category.name === name)) {
+    categoryInput.setCustomValidity("이 목록에 같은 이름의 섹션이 있어요.");
     categoryInput.reportValidity();
     return;
   }
 
-  if (pending && name === pending.name) {
-    categoryDialog.close();
-    return;
-  }
-  const id = pending?.id ?? newId();
-  mutate(pending ? { action: "renameCategory", id, name } : { action: "addCategory", id, name, scope }, () => {
+  const id = newId();
+  mutate({ action: "addCategory", id, name, scope }, () => {
     categoryDialog.close();
     renderState();
-    const message = pending ? "카테고리 이름을 변경했어요." : `${name} 카테고리를 추가했어요.`;
     if (categorySettings.open) {
       renderCategorySettings(id, "rename");
-      categorySettingsStatus.textContent = message;
-    } else {
-      announcement.textContent = message;
+      categorySettingsStatus.textContent = `${name} 섹션을 추가했어요.`;
     }
   });
 });
 
+function labelSectionRow(row, name) {
+  row.querySelector('[data-action="rename"]').textContent = name;
+  row.querySelector('[data-action="move"]').setAttribute("aria-label", `${name} 순서 이동`);
+  row.querySelector('[data-action="delete"]').setAttribute("aria-label", `${name} 삭제`);
+}
+
+function setSectionDeleteMode(enabled) {
+  categorySettingsItems.toggleAttribute("data-delete-mode", enabled);
+  categorySettingsDelete.setAttribute("aria-pressed", String(enabled));
+  categorySettingsDelete.textContent = enabled ? "삭제 선택 끝내기" : "섹션 삭제";
+}
+
 function renderCategorySettings(focusId, focusAction) {
   const items = categories.filter((category) => category.scope === currentView);
-  const rows = items.map((category, index) => {
+  const rows = items.map((category) => {
     const row = categorySettingsRow.content.firstElementChild.cloneNode(true);
     row.dataset.categoryId = category.id;
-    row.querySelector(".category-settings-name").textContent = category.name;
-    for (const [action, label] of [["up", "위로 이동"], ["down", "아래로 이동"], ["rename", "이름 변경"], ["delete", "삭제"]]) {
-      row.querySelector(`[data-action="${action}"]`).setAttribute("aria-label", `${category.name} ${label}`);
-    }
-    row.querySelector('[data-action="up"]').disabled = index === 0;
-    row.querySelector('[data-action="down"]').disabled = index === items.length - 1;
+    labelSectionRow(row, category.name);
+    row.querySelector('[data-action="move"]').disabled = items.length < 2;
     return row;
   });
   categorySettingsItems.replaceChildren(...rows);
   categorySettingsItems.hidden = items.length === 0;
   categorySettingsEmpty.hidden = items.length > 0;
+  categorySettingsDelete.hidden = items.length === 0;
+  if (!items.length) setSectionDeleteMode(false);
   if (focusId) {
     const row = rows.find((item) => item.dataset.categoryId === focusId);
-    (row?.querySelector(`[data-action="${focusAction}"]:enabled`) ??
-      row?.querySelector("button:enabled") ?? categorySettingsAdd).focus();
+    (row?.querySelector(`[data-action="${focusAction}"]:enabled`) ?? categorySettingsAdd).focus();
   }
+}
+
+function editSectionName(row, title, category) {
+  const openEditor = categorySettingsItems.querySelector(".section-name-editor");
+  if (openEditor) {
+    openEditor.focus();
+    return;
+  }
+  const editor = document.createElement("input");
+  editor.className = "category-settings-name section-name-editor";
+  editor.setAttribute("aria-label", "섹션 이름");
+  editor.maxLength = 40;
+  editor.enterKeyHint = "done";
+  editor.value = category.name;
+  title.hidden = true;
+  title.after(editor);
+  editor.focus();
+  editor.setSelectionRange(editor.value.length, editor.value.length);
+  let saving = false;
+
+  function closeEditor(restoreFocus) {
+    editor.remove();
+    title.hidden = false;
+    if (restoreFocus) title.focus();
+  }
+
+  async function saveName(restoreFocus) {
+    if (saving || !editor.isConnected) return;
+    const name = editor.value.trim();
+    if (name === category.name) {
+      closeEditor(restoreFocus);
+      return;
+    }
+    const duplicate = categories.some((item) => item.scope === category.scope && item.id !== category.id && item.name === name);
+    if (!name || duplicate) {
+      editor.setCustomValidity(duplicate ? "이 목록에 같은 이름의 섹션이 있어요." : "섹션 이름을 입력해 주세요.");
+      if (restoreFocus) editor.reportValidity();
+      else closeEditor(false);
+      return;
+    }
+    saving = true;
+    await mutate({ action: "renameCategory", id: category.id, name }, () => {
+      labelSectionRow(row, name);
+      closeEditor(restoreFocus && editor === document.activeElement);
+      renderState();
+      categorySettingsStatus.textContent = "섹션 이름을 변경했어요.";
+    });
+    saving = false;
+  }
+
+  editor.addEventListener("input", () => editor.setCustomValidity(""));
+  editor.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveName(true);
+    } else if (event.key === "Escape" && !saving) {
+      event.preventDefault();
+      closeEditor(true);
+    }
+  });
+  editor.addEventListener("blur", () => saveName(false));
 }
 
 categoryToggle.addEventListener("click", () => {
@@ -869,6 +927,7 @@ categoryToggle.addEventListener("click", () => {
   floatingMenu.close();
   categorySettings.querySelector(".dialog-error")?.remove();
   categorySettingsStatus.textContent = "";
+  setSectionDeleteMode(false);
   renderCategorySettings();
   categorySettings.showModal();
 });
@@ -877,32 +936,119 @@ categorySettingsAdd.addEventListener("click", () => {
   categorySettingsAdd.focus();
   openCategoryDialog();
 });
+categorySettingsDelete.addEventListener("click", () => {
+  setSectionDeleteMode(!categorySettingsItems.hasAttribute("data-delete-mode"));
+});
 categorySettingsItems.addEventListener("click", (event) => {
   const button = event.target.closest("[data-action]");
-  if (!button || mutating) return;
-  const items = categories.filter((category) => category.scope === currentView);
-  const index = items.findIndex((category) => category.id === button.closest("li").dataset.categoryId);
-  const category = items[index];
+  if (!button || mutating || sectionDrag) return;
+  const row = button.closest("li");
+  const category = categories.find((item) => item.id === row.dataset.categoryId);
   if (!category) return;
-  button.focus();
-  const action = button.dataset.action;
-  if (action === "rename") {
-    openCategoryDialog(category);
-  } else if (action === "delete") {
+  if (button.dataset.action === "rename") {
+    editSectionName(row, button, category);
+  } else if (button.dataset.action === "delete") {
+    button.focus();
     openCategoryDeleteDialog(category);
-  } else {
-    const up = action === "up";
-    const neighbor = items[index + (up ? -1 : 1)];
-    if (!neighbor) return;
-    mutate({ action: "moveCategory", id: category.id, targetId: neighbor.id, position: up ? "before" : "after" }, () => {
-      renderState();
-      if (!categorySettings.open) return;
-      categorySettings.querySelector(".dialog-error")?.remove();
-      renderCategorySettings(category.id, action);
-      categorySettingsStatus.textContent = `${category.name} 카테고리 순서를 변경했어요.`;
-    });
   }
 });
+
+async function saveSectionOrder(row, target, position) {
+  const id = row.dataset.categoryId;
+  await mutate({ action: "moveCategory", id, targetId: target.dataset.categoryId, position }, () => {
+    renderState();
+    if (categorySettings.open) {
+      categorySettings.querySelector(".dialog-error")?.remove();
+      categorySettingsStatus.textContent = "섹션 순서를 변경했어요.";
+    }
+  });
+  if (categorySettings.open) renderCategorySettings(id, "move");
+}
+
+categorySettingsItems.addEventListener("keydown", (event) => {
+  if (mutating || sectionDrag || !event.target.matches('[data-action="move"]')) return;
+  const row = event.target.closest("li");
+  if (event.key === "ArrowUp" && row.previousElementSibling) {
+    event.preventDefault();
+    saveSectionOrder(row, row.previousElementSibling, "before");
+  } else if (event.key === "ArrowDown" && row.nextElementSibling) {
+    event.preventDefault();
+    saveSectionOrder(row, row.nextElementSibling, "after");
+  }
+});
+
+categorySettingsItems.addEventListener("pointerdown", (event) => {
+  const handle = event.target.closest('[data-action="move"]');
+  if (!handle || handle.disabled || !event.isPrimary || event.button !== 0 || mutating || sectionDrag ||
+      categorySettingsItems.querySelector(".section-name-editor")) return;
+  const row = handle.closest("li");
+  const pointerId = event.pointerId;
+  const startY = event.clientY;
+  const initialNext = row.nextElementSibling;
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  let pointerY = startY;
+  let frame;
+  let dragging = false;
+  handle.focus({ preventScroll: true });
+  categorySettingsItems.setPointerCapture(pointerId);
+
+  function placeRow() {
+    const target = [...categorySettingsItems.children].find((item) => {
+      if (item === row) return false;
+      const bounds = item.getBoundingClientRect();
+      return pointerY < bounds.top + bounds.height / 2;
+    });
+    if ((target ?? null) !== row.nextElementSibling) categorySettingsItems.insertBefore(row, target ?? null);
+  }
+
+  function scrollAtEdge() {
+    const bounds = categorySettingsItems.getBoundingClientRect();
+    const edge = 32;
+    const offset = pointerY < bounds.top + edge ? pointerY - bounds.top - edge : Math.max(0, pointerY - bounds.bottom + edge);
+    if (offset) {
+      categorySettingsItems.scrollTop += Math.sign(offset) * Math.min(12, Math.ceil(Math.abs(offset) / 4));
+      placeRow();
+    }
+    frame = requestAnimationFrame(scrollAtEdge);
+  }
+
+  function finish(commit) {
+    listeners.abort();
+    cancelAnimationFrame(frame);
+    if (categorySettingsItems.hasPointerCapture(pointerId)) categorySettingsItems.releasePointerCapture(pointerId);
+    sectionDrag = undefined;
+    row.classList.remove("section-dragging");
+    if (!dragging || row.nextElementSibling === initialNext) return;
+    if (!commit) {
+      categorySettingsItems.insertBefore(row, initialNext);
+    } else if (row.nextElementSibling) {
+      saveSectionOrder(row, row.nextElementSibling, "before");
+    } else if (row.previousElementSibling) {
+      saveSectionOrder(row, row.previousElementSibling, "after");
+    }
+  }
+
+  sectionDrag = { finish };
+  categorySettingsItems.addEventListener("pointermove", (move) => {
+    if (move.pointerId !== pointerId) return;
+    pointerY = move.clientY;
+    if (!dragging) {
+      if (Math.abs(pointerY - startY) < 6) return;
+      dragging = true;
+      row.classList.add("section-dragging");
+      frame = requestAnimationFrame(scrollAtEdge);
+    }
+    placeRow();
+  }, options);
+  categorySettingsItems.addEventListener("pointerup", (end) => {
+    if (end.pointerId === pointerId) finish(true);
+  }, options);
+  categorySettingsItems.addEventListener("lostpointercapture", (end) => {
+    if (end.pointerId === pointerId) finish(false);
+  }, options);
+});
+categorySettings.addEventListener("close", () => sectionDrag?.finish(false));
 
 navigation.addEventListener("click", (event) => {
   const button = event.target.closest("[data-view]");
@@ -919,7 +1065,7 @@ board.addEventListener("pointerdown", (event) => {
   if (event.pointerType !== "touch") return;
   listSwipe = undefined;
   if (!event.isPrimary || !currentView || mutating || taskDragging ||
-      event.target.closest("button, input, a, summary, .item-menu-options")) return;
+      event.target.closest("button:not(.task-title), input, a, summary, .task-title-editor")) return;
   listSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY, view: currentView };
 });
 
@@ -970,29 +1116,29 @@ function openListDialog(editing = false) {
   listDialog.showModal();
 }
 
-function positionListMenu() {
-  const trigger = listMenuTrigger.getBoundingClientRect();
-  const tabs = listTabs.getBoundingClientRect();
-  listMenu.style.setProperty("--list-menu-top", `${trigger.bottom + 4}px`);
-  listMenu.style.setProperty("--list-menu-edge", `${Math.min(trigger.right, tabs.right)}px`);
-}
-
-listMenu.addEventListener("beforetoggle", (event) => {
-  if (event.newState === "open") positionListMenu();
+listMenuTrigger.addEventListener("click", () => {
+  if (mutating) return;
+  listMenuTrigger.focus({ preventScroll: true });
+  listMenu.showModal();
 });
-listTabs.addEventListener("scroll", () => listMenu.hidePopover());
-window.addEventListener("resize", () => listMenu.hidePopover());
+listMenuClose.addEventListener("click", () => listMenu.close());
+listMenu.addEventListener("click", (event) => {
+  if (event.target !== listMenu) return;
+  const bounds = listMenu.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX > bounds.right ||
+      event.clientY < bounds.top || event.clientY > bounds.bottom) listMenu.close();
+});
 
 listAdd.addEventListener("click", () => {
   if (mutating) return;
-  listMenu.hidePopover();
+  listMenu.close();
   listMenuTrigger.focus({ preventScroll: true });
   openListDialog();
 });
 emptyListAdd.addEventListener("click", () => openListDialog());
 listRename.addEventListener("click", () => {
   if (!lists.length || mutating) return;
-  listMenu.hidePopover();
+  listMenu.close();
   listMenuTrigger.focus({ preventScroll: true });
   openListDialog(true);
 });
@@ -1038,7 +1184,7 @@ listForm.addEventListener("submit", (event) => {
 
 listOrder.addEventListener("click", () => {
   if (mutating || lists.length < 2) return;
-  listMenu.hidePopover();
+  listMenu.close();
   listOrderDialog.querySelector(".dialog-error")?.remove();
   listOrderStatus.textContent = "";
   renderListOrder();
@@ -1049,7 +1195,7 @@ listOrderClose.addEventListener("click", () => listOrderDialog.close());
 
 listDelete.addEventListener("click", () => {
   if (!lists.length || mutating) return;
-  listMenu.hidePopover();
+  listMenu.close();
   listMenuTrigger.focus({ preventScroll: true });
   populateListSelection(listDeleteSelection);
   updateListDeleteDetail();
@@ -1060,7 +1206,7 @@ listDelete.addEventListener("click", () => {
 function updateListDeleteDetail() {
   const id = listDeleteSelection.value;
   const count = tasks.filter((task) => task.scope === id).length;
-  listDeleteDetail.textContent = `‘${listName(id)}’ 목록의 할 일 ${count}개와 카테고리가 모두 삭제돼요. 삭제한 내용은 되돌릴 수 없어요.`;
+  listDeleteDetail.textContent = `‘${listName(id)}’ 목록의 할 일 ${count}개와 섹션이 모두 삭제돼요. 삭제한 내용은 되돌릴 수 없어요.`;
 }
 
 listDeleteSelection.addEventListener("change", updateListDeleteDetail);
@@ -1143,12 +1289,12 @@ importButton.addEventListener("click", () => {
 
 let refreshing = false;
 async function refresh() {
-  if (workspace.hidden || document.hidden || mutating || refreshing || taskDragging || document.querySelector("dialog[open]")) return;
+  if (workspace.hidden || document.hidden || mutating || refreshing || taskDragging || document.querySelector("dialog[open], .task-title-editor")) return;
   const stateAtStart = stateGeneration;
   refreshing = true;
   try {
     const state = await request("state");
-    if (stateAtStart !== stateGeneration || taskDragging || document.querySelector("dialog[open]")) return;
+    if (stateAtStart !== stateGeneration || taskDragging || document.querySelector("dialog[open], .task-title-editor")) return;
     if (JSON.stringify(state) !== lastState) {
       setData(state);
       renderState();
@@ -1162,5 +1308,11 @@ async function refresh() {
 
 window.addEventListener("focus", refresh);
 document.addEventListener("visibilitychange", refresh);
+document.addEventListener("pointerdown", (event) => {
+  document.documentElement.toggleAttribute("data-touch-input", event.pointerType === "touch");
+}, { capture: true, passive: true });
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Tab") document.documentElement.removeAttribute("data-touch-input");
+}, { capture: true });
 window.setInterval(refresh, 20000);
 start();

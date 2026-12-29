@@ -128,6 +128,15 @@ def require_list(db, scope):
     return scope
 
 
+def resolve_category(db, category_id, scope):
+    if category_id == "":
+        return None
+    target = exists(db, "categories", required_id(category_id))
+    if target is None or target["scope"] != scope:
+        raise RequestError(409, "이 목록에서 사용할 수 없는 섹션이에요.")
+    return category_id
+
+
 def delete_list(db, item_id):
     db.execute("INSERT OR IGNORE INTO retired VALUES ('list', ?)", (item_id,))
     db.execute("INSERT OR IGNORE INTO retired SELECT 'task', id FROM tasks WHERE scope = ?", (item_id,))
@@ -177,7 +186,7 @@ def apply_action(db, data):
                    (item_id, scope, name))
     elif action == "renameCategory":
         if not exists(db, "categories", item_id):
-            raise RequestError(404, "이 카테고리는 이미 삭제됐어요.")
+            raise RequestError(404, "이 섹션은 이미 삭제됐어요.")
         name = required_text(data.get("name"), 40)
         db.execute("UPDATE categories SET name = ? WHERE id = ?", (name, item_id))
     elif action == "moveCategory":
@@ -186,7 +195,7 @@ def apply_action(db, data):
         target = exists(db, "categories", target_id)
         position = data.get("position")
         if category is None or target is None or target["scope"] != category["scope"]:
-            raise RequestError(409, "같은 목록의 카테고리만 순서를 바꿀 수 있어요.")
+            raise RequestError(409, "같은 목록의 섹션만 순서를 바꿀 수 있어요.")
         if position not in ("before", "after"):
             raise RequestError(400, "이동할 위치를 확인해 주세요.")
         if item_id == target_id:
@@ -203,8 +212,9 @@ def apply_action(db, data):
         require_live_id(db, "task", item_id)
         scope = require_list(db, data.get("scope"))
         title = required_text(data.get("title"), 160)
-        db.execute("INSERT INTO tasks (id, scope, title) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
-                   (item_id, scope, title))
+        category = resolve_category(db, data.get("categoryId", ""), scope)
+        db.execute("INSERT INTO tasks (id, scope, title, category) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+                   (item_id, scope, title, category))
     elif action == "deleteTask":
         db.execute("INSERT OR IGNORE INTO retired VALUES ('task', ?)", (item_id,))
         db.execute("DELETE FROM tasks WHERE id = ?", (item_id,))
@@ -230,12 +240,8 @@ def apply_action(db, data):
                 raise RequestError(400, "완료 상태를 확인해 주세요.")
             db.execute("UPDATE tasks SET done = ? WHERE id = ?", (done, item_id))
         else:
-            category = data.get("categoryId")
-            if category != "":
-                target = exists(db, "categories", required_id(category))
-                if target is None or target["scope"] != task["scope"]:
-                    raise RequestError(409, "이 목록에서 사용할 수 없는 카테고리예요.")
-            db.execute("UPDATE tasks SET category = ? WHERE id = ?", (category or None, item_id))
+            category = resolve_category(db, data.get("categoryId"), task["scope"])
+            db.execute("UPDATE tasks SET category = ? WHERE id = ?", (category, item_id))
     else:
         raise RequestError(400, "요청을 확인해 주세요.")
 
