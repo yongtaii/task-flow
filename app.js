@@ -6,7 +6,22 @@ const emptyMessages = {
 };
 const form = document.querySelector("#add-form");
 const input = document.querySelector("#task-input");
+const taskDialog = document.querySelector("#task-dialog");
+const taskToggle = document.querySelector("#task-toggle");
+const taskCancel = document.querySelector("#task-cancel");
+const floatingTrigger = document.querySelector("#floating-trigger");
+const floatingMenu = document.querySelector("#floating-menu");
+const floatingClose = document.querySelector("#floating-close");
+const floatingAddActions = document.querySelector("#floating-add-actions");
+const floatingDeleteActions = document.querySelector("#floating-delete-actions");
 const categoryToggle = document.querySelector("#category-toggle");
+const categorySettings = document.querySelector("#category-settings");
+const categorySettingsItems = document.querySelector("#category-settings-items");
+const categorySettingsEmpty = document.querySelector("#category-settings-empty");
+const categorySettingsStatus = document.querySelector("#category-settings-status");
+const categorySettingsRow = document.querySelector("#category-settings-row");
+const categorySettingsAdd = document.querySelector("#category-settings-add");
+const categorySettingsClose = document.querySelector("#category-settings-close");
 const categoryDialog = document.querySelector("#category-dialog");
 const categoryForm = document.querySelector("#category-form");
 const categoryInput = document.querySelector("#category-input");
@@ -26,6 +41,7 @@ const moveCancel = document.querySelector("#move-cancel");
 const groups = document.querySelector("#category-groups");
 const uncategorizedDrop = document.querySelector("#uncategorized-drop");
 const pageTitle = document.querySelector("#page-title");
+const board = document.querySelector(".board");
 const storageWarning = document.querySelector("#storage-warning");
 const announcement = document.querySelector("#announcement");
 const workspace = document.querySelector("#workspace");
@@ -38,14 +54,17 @@ const connectionRetry = document.querySelector("#connection-retry");
 const importNote = document.querySelector("#import-note");
 const importButton = document.querySelector("#import-legacy");
 const navigation = document.querySelector("#task-navigation");
+const listTabs = navigation.querySelector(".view-tabs");
 const editableListContainer = document.querySelector("#editable-lists");
-const listToggle = document.querySelector("#list-toggle");
+const listAdd = document.querySelector("#list-add");
 const listDialog = document.querySelector("#list-dialog");
 const listForm = document.querySelector("#list-form");
 const listNameInput = document.querySelector("#list-name");
+const listEditField = document.querySelector("#list-edit-field");
+const listEditSelection = document.querySelector("#list-edit-selection");
 const listCancel = document.querySelector("#list-cancel");
 const listMenu = document.querySelector("#list-menu");
-const listMenuTrigger = listMenu.querySelector("summary");
+const listMenuTrigger = document.querySelector("#list-menu-trigger");
 const listRename = document.querySelector("#list-rename");
 const listOrder = document.querySelector("#list-order");
 const listOrderDialog = document.querySelector("#list-order-dialog");
@@ -55,6 +74,7 @@ const listOrderClose = document.querySelector("#list-order-close");
 const listDelete = document.querySelector("#list-delete");
 const listDeleteDialog = document.querySelector("#list-delete-dialog");
 const listDeleteDetail = document.querySelector("#list-delete-detail");
+const listDeleteSelection = document.querySelector("#list-delete-selection");
 const listDeleteForm = document.querySelector("#list-delete-form");
 const listDeleteCancel = document.querySelector("#list-delete-cancel");
 const deleteCompleted = document.querySelector("#delete-completed");
@@ -62,7 +82,8 @@ const deleteCompletedDialog = document.querySelector("#delete-completed-dialog")
 const deleteCompletedForm = document.querySelector("#delete-completed-form");
 const deleteCompletedDetail = document.querySelector("#delete-completed-detail");
 const deleteCompletedCancel = document.querySelector("#delete-completed-cancel");
-const filters = [...document.querySelectorAll("[data-filter]")];
+const taskFilters = document.querySelector("#task-filters");
+const filters = [...taskFilters.querySelectorAll("[data-filter]")];
 
 let currentView = "";
 let currentFilter = "active";
@@ -74,13 +95,12 @@ let stateGeneration = 0;
 let lastState = "";
 let legacyData;
 const collapsedGroups = new Set();
-let listPendingDeletion;
 let completedPendingDeletion;
 let categoryPendingDeletion;
 let taskPendingEdit;
-let listPendingRename;
 let categoryPendingRename;
 let taskDragging = false;
+let listSwipe;
 
 function listName(id) {
   return lists.find((list) => list.id === id)?.name;
@@ -203,11 +223,8 @@ function renderEditableLists() {
     const name = document.createElement("span");
     name.className = "list-name";
     name.textContent = list.name;
-    const count = document.createElement("span");
-    count.className = "view-count";
-    count.setAttribute("aria-hidden", "true");
     button.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight");
-    button.append(name, count);
+    button.append(name);
     button.addEventListener("keydown", (event) => {
       if (!event.altKey) return;
       const direction = ["ArrowUp", "ArrowLeft"].includes(event.key) ? -1
@@ -281,18 +298,17 @@ function renderListOrder(focusId, direction) {
 function setView(view, filter = "active") {
   currentView = view;
   currentFilter = filter;
-  listMenu.open = false;
+  listMenu.hidePopover();
   render();
   revealActiveList();
 }
 
 function revealActiveList() {
-  const tabs = navigation.querySelector(".view-tabs");
-  if (currentView && tabs.scrollWidth > tabs.clientWidth) {
-    const bounds = tabs.getBoundingClientRect();
+  if (currentView && listTabs.scrollWidth > listTabs.clientWidth) {
+    const bounds = listTabs.getBoundingClientRect();
     const active = tabs.querySelector('[aria-current="true"]').getBoundingClientRect();
-    if (active.left < bounds.left) tabs.scrollLeft += active.left - bounds.left - 4;
-    else if (active.right > bounds.right) tabs.scrollLeft += active.right - bounds.right + 4;
+    if (active.left < bounds.left) listTabs.scrollLeft += active.left - bounds.left - 4;
+    else if (active.right > bounds.right) listTabs.scrollLeft += active.right - bounds.right + 4;
   }
 }
 
@@ -462,6 +478,7 @@ function enableTaskDrag(surface, task, row) {
         return;
       }
       taskDragging = true;
+      listSwipe = undefined;
       topInset = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
       row.classList.add("dragging");
       destinations = [...groups.children].filter((group) =>
@@ -609,41 +626,6 @@ function createGroup(category, groupTasks) {
   name.className = "group-name";
   name.textContent = category?.name ?? "미분류 할 일";
   summary.append(name);
-  const count = document.createElement("span");
-  count.className = "group-count";
-  const completed = groupTasks.filter((task) => task.done).length;
-  count.textContent = `${completed}/${groupTasks.length} 완료`;
-  count.setAttribute("aria-label", `전체 ${groupTasks.length}개 중 ${completed}개 완료`);
-  summary.append(count);
-  if (category) {
-    const rename = document.createElement("button");
-    rename.type = "button";
-    rename.className = "text-button category-rename";
-    rename.textContent = "수정";
-    rename.setAttribute("aria-label", `${category.name} 카테고리 이름 변경`);
-    rename.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openCategoryDialog(category);
-    });
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "text-button category-delete";
-    remove.textContent = "삭제";
-    remove.setAttribute("aria-label", `${category.name} 카테고리 삭제`);
-    remove.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      if (mutating) return;
-      categoryPendingDeletion = category;
-      categoryDeleteDetail.textContent = groupTasks.length
-        ? `‘${category.name}’을 삭제하면 할 일 ${groupTasks.length}개가 미분류로 이동해요.`
-        : `‘${category.name}’ 카테고리를 삭제할까요?`;
-      categoryDeleteDialog.querySelector(".dialog-error")?.remove();
-      categoryDeleteDialog.showModal();
-    });
-    summary.append(rename, remove);
-  }
   group.append(summary);
 
   const visibleTasks = groupTasks.filter(matchesStatus);
@@ -666,26 +648,22 @@ function render() {
     const view = button.dataset.view;
     if (currentView === view) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
-    button.querySelector(".view-count").textContent =
-      tasks.filter((task) => !task.done && view === task.scope).length;
   }
 
   const name = listName(currentView);
   pageTitle.textContent = name ?? "내 할 일";
+  taskFilters.hidden = !name;
   taskPanel.hidden = !name;
   emptyLists.hidden = Boolean(name);
-  listMenu.hidden = !name;
+  listRename.hidden = !name;
+  listDelete.hidden = !name;
   listOrder.hidden = lists.length < 2;
   const visibleTasks = tasks.filter((task) => task.scope === currentView);
-  const activeCount = visibleTasks.filter((task) => !task.done).length;
-  const completedCount = visibleTasks.length - activeCount;
-  deleteCompleted.hidden = currentFilter !== "done" || completedCount === 0;
+  floatingAddActions.hidden = currentFilter !== "active";
+  floatingDeleteActions.hidden = currentFilter !== "done" || !visibleTasks.some((task) => task.done);
+  floatingTrigger.hidden = !name || (floatingAddActions.hidden && floatingDeleteActions.hidden);
   for (const button of filters) {
-    const done = button.dataset.filter === "done";
-    const count = done ? completedCount : activeCount;
     button.setAttribute("aria-pressed", String(button.dataset.filter === currentFilter));
-    button.querySelector(".filter-count").textContent = count;
-    button.setAttribute("aria-label", `${done ? "완료" : "진행 중"} ${count}개`);
   }
   rememberView();
   const visibleCategories = categories.filter((category) => category.scope === currentView);
@@ -704,6 +682,35 @@ function render() {
 }
 
 input.addEventListener("input", () => input.setCustomValidity(""));
+function positionFloatingMenu() {
+  const bounds = floatingTrigger.getBoundingClientRect();
+  floatingMenu.style.setProperty("--menu-right", `${document.documentElement.clientWidth - bounds.right}px`);
+  floatingMenu.style.setProperty("--menu-bottom", `${document.documentElement.clientHeight - bounds.bottom}px`);
+}
+
+floatingTrigger.addEventListener("click", () => {
+  if (mutating) return;
+  floatingTrigger.focus({ preventScroll: true });
+  positionFloatingMenu();
+  floatingMenu.showModal();
+});
+window.addEventListener("resize", () => {
+  if (floatingMenu.open) positionFloatingMenu();
+});
+floatingClose.addEventListener("click", () => floatingMenu.close());
+floatingMenu.addEventListener("click", (event) => {
+  if (event.target === floatingMenu) floatingMenu.close();
+});
+
+taskToggle.addEventListener("click", () => {
+  floatingMenu.close();
+  form.reset();
+  input.setCustomValidity("");
+  taskDialog.querySelector(".dialog-error")?.remove();
+  taskDialog.showModal();
+});
+taskCancel.addEventListener("click", () => taskDialog.close());
+
 moveCancel.addEventListener("click", () => moveDialog.close());
 categoryInput.addEventListener("input", () => categoryInput.setCustomValidity(""));
 editInput.addEventListener("input", () => editInput.setCustomValidity(""));
@@ -734,6 +741,17 @@ editForm.addEventListener("submit", (event) => {
   });
 });
 
+function openCategoryDeleteDialog(category) {
+  if (mutating) return;
+  const count = tasks.filter((task) => task.categoryId === category.id && task.scope === category.scope).length;
+  categoryPendingDeletion = category;
+  categoryDeleteDetail.textContent = count
+    ? `‘${category.name}’을 삭제하면 할 일 ${count}개가 미분류로 이동해요.`
+    : `‘${category.name}’ 카테고리를 삭제할까요?`;
+  categoryDeleteDialog.querySelector(".dialog-error")?.remove();
+  categoryDeleteDialog.showModal();
+}
+
 categoryDeleteCancel.addEventListener("click", () => categoryDeleteDialog.close());
 categoryDeleteDialog.addEventListener("close", () => {
   categoryPendingDeletion = undefined;
@@ -747,8 +765,14 @@ categoryDeleteForm.addEventListener("submit", (event) => {
     collapsedGroups.delete(`${category.scope}:${category.id}`);
     collapsedGroups.delete(`${category.scope}:`);
     renderState();
-    (groups.querySelector('[data-category-id=""] > summary') ?? categoryToggle).focus();
-    announcement.textContent = `${category.name} 카테고리를 삭제했어요.`;
+    const message = `${category.name} 카테고리를 삭제했어요.`;
+    if (categorySettings.open) {
+      renderCategorySettings();
+      categorySettingsAdd.focus();
+      categorySettingsStatus.textContent = message;
+    } else {
+      announcement.textContent = message;
+    }
   });
 });
 
@@ -761,14 +785,11 @@ form.addEventListener("submit", (event) => {
     return;
   }
   const scope = currentView;
-  const draft = input.value;
   mutate({ action: "addTask", id: newId(), title, scope }, () => {
     collapsedGroups.delete(`${scope}:`);
-    if (input.value === draft) input.value = "";
-    if (currentView === scope) currentFilter = "active";
+    taskDialog.close();
     renderState();
     announcement.textContent = "할 일을 추가했어요.";
-    if (currentView === scope) input.focus();
   });
 });
 
@@ -784,7 +805,6 @@ function openCategoryDialog(category) {
   categoryDialog.showModal();
   if (category) categoryInput.select();
 }
-categoryToggle.addEventListener("click", () => openCategoryDialog());
 categoryCancel.addEventListener("click", () => categoryDialog.close());
 
 categoryForm.addEventListener("submit", (event) => {
@@ -807,51 +827,184 @@ categoryForm.addEventListener("submit", (event) => {
     categoryDialog.close();
     return;
   }
-  mutate(pending ? { action: "renameCategory", id: pending.id, name } : { action: "addCategory", id: newId(), name, scope }, () => {
+  const id = pending?.id ?? newId();
+  mutate(pending ? { action: "renameCategory", id, name } : { action: "addCategory", id, name, scope }, () => {
     categoryDialog.close();
     renderState();
-    if (pending) [...groups.children].find((group) => group.dataset.categoryId === pending.id)?.querySelector(".category-rename")?.focus();
-    announcement.textContent = pending ? "카테고리 이름을 변경했어요." : `${name} 카테고리를 추가했어요.`;
+    const message = pending ? "카테고리 이름을 변경했어요." : `${name} 카테고리를 추가했어요.`;
+    if (categorySettings.open) {
+      renderCategorySettings(id, "rename");
+      categorySettingsStatus.textContent = message;
+    } else {
+      announcement.textContent = message;
+    }
   });
+});
+
+function renderCategorySettings(focusId, focusAction) {
+  const items = categories.filter((category) => category.scope === currentView);
+  const rows = items.map((category, index) => {
+    const row = categorySettingsRow.content.firstElementChild.cloneNode(true);
+    row.dataset.categoryId = category.id;
+    row.querySelector(".category-settings-name").textContent = category.name;
+    for (const [action, label] of [["up", "위로 이동"], ["down", "아래로 이동"], ["rename", "이름 변경"], ["delete", "삭제"]]) {
+      row.querySelector(`[data-action="${action}"]`).setAttribute("aria-label", `${category.name} ${label}`);
+    }
+    row.querySelector('[data-action="up"]').disabled = index === 0;
+    row.querySelector('[data-action="down"]').disabled = index === items.length - 1;
+    return row;
+  });
+  categorySettingsItems.replaceChildren(...rows);
+  categorySettingsItems.hidden = items.length === 0;
+  categorySettingsEmpty.hidden = items.length > 0;
+  if (focusId) {
+    const row = rows.find((item) => item.dataset.categoryId === focusId);
+    (row?.querySelector(`[data-action="${focusAction}"]:enabled`) ??
+      row?.querySelector("button:enabled") ?? categorySettingsAdd).focus();
+  }
+}
+
+categoryToggle.addEventListener("click", () => {
+  if (mutating) return;
+  floatingMenu.close();
+  categorySettings.querySelector(".dialog-error")?.remove();
+  categorySettingsStatus.textContent = "";
+  renderCategorySettings();
+  categorySettings.showModal();
+});
+categorySettingsClose.addEventListener("click", () => categorySettings.close());
+categorySettingsAdd.addEventListener("click", () => {
+  categorySettingsAdd.focus();
+  openCategoryDialog();
+});
+categorySettingsItems.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-action]");
+  if (!button || mutating) return;
+  const items = categories.filter((category) => category.scope === currentView);
+  const index = items.findIndex((category) => category.id === button.closest("li").dataset.categoryId);
+  const category = items[index];
+  if (!category) return;
+  button.focus();
+  const action = button.dataset.action;
+  if (action === "rename") {
+    openCategoryDialog(category);
+  } else if (action === "delete") {
+    openCategoryDeleteDialog(category);
+  } else {
+    const up = action === "up";
+    const neighbor = items[index + (up ? -1 : 1)];
+    if (!neighbor) return;
+    mutate({ action: "moveCategory", id: category.id, targetId: neighbor.id, position: up ? "before" : "after" }, () => {
+      renderState();
+      if (!categorySettings.open) return;
+      categorySettings.querySelector(".dialog-error")?.remove();
+      renderCategorySettings(category.id, action);
+      categorySettingsStatus.textContent = `${category.name} 카테고리 순서를 변경했어요.`;
+    });
+  }
 });
 
 navigation.addEventListener("click", (event) => {
   const button = event.target.closest("[data-view]");
   if (!button || button.dataset.view === currentView) return;
-  setView(button.dataset.view);
-  window.scrollTo(0, 0);
+  navigateToList(button.dataset.view);
 });
 
-function openListDialog(list) {
-  if (mutating) return;
-  listPendingRename = list;
-  listForm.reset();
-  listDialog.querySelector("h2").textContent = list ? "목록 이름 변경" : "목록 추가";
-  listForm.querySelector('[type="submit"]').textContent = list ? "저장" : "추가";
-  if (list) listNameInput.value = list.name;
+function navigateToList(view) {
+  setView(view);
+  window.scrollTo(0, 0);
+}
+
+board.addEventListener("pointerdown", (event) => {
+  if (event.pointerType !== "touch") return;
+  listSwipe = undefined;
+  if (!event.isPrimary || !currentView || mutating || taskDragging ||
+      event.target.closest("button, input, a, summary, .item-menu-options")) return;
+  listSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY, view: currentView };
+});
+
+board.addEventListener("pointercancel", (event) => {
+  if (event.pointerId === listSwipe?.id) listSwipe = undefined;
+});
+
+board.addEventListener("pointerup", (event) => {
+  if (event.pointerId !== listSwipe?.id) return;
+  const { x, y, view } = listSwipe;
+  listSwipe = undefined;
+  if (view !== currentView || mutating || taskDragging) return;
+  const horizontal = event.clientX - x;
+  const vertical = event.clientY - y;
+  if (Math.abs(horizontal) < 56 || Math.abs(horizontal) < Math.abs(vertical) * 1.5) return;
+  const index = lists.findIndex((list) => list.id === view);
+  const next = lists[index + (horizontal < 0 ? 1 : -1)];
+  if (next) {
+    navigateToList(next.id);
+    announcement.textContent = `${next.name} 목록`;
+  }
+});
+
+function populateListSelection(selection) {
+  selection.replaceChildren(...lists.map((list) => new Option(list.name, list.id)));
+  selection.value = currentView;
+}
+
+function updateListEditName() {
+  listNameInput.value = listName(listEditSelection.value) ?? "";
   listNameInput.setCustomValidity("");
   listDialog.querySelector(".dialog-error")?.remove();
-  listDialog.showModal();
-  if (list) listNameInput.select();
 }
-listToggle.addEventListener("click", () => openListDialog());
+
+function openListDialog(editing = false) {
+  if (mutating) return;
+  listForm.reset();
+  listEditField.hidden = !editing;
+  listEditSelection.disabled = !editing;
+  listDialog.querySelector("h2").textContent = editing ? "목록 수정" : "목록 추가";
+  listForm.querySelector('[type="submit"]').textContent = editing ? "저장" : "추가";
+  listNameInput.setCustomValidity("");
+  listDialog.querySelector(".dialog-error")?.remove();
+  if (editing) {
+    populateListSelection(listEditSelection);
+    updateListEditName();
+  }
+  listDialog.showModal();
+}
+
+function positionListMenu() {
+  const trigger = listMenuTrigger.getBoundingClientRect();
+  const tabs = listTabs.getBoundingClientRect();
+  listMenu.style.setProperty("--list-menu-top", `${trigger.bottom + 4}px`);
+  listMenu.style.setProperty("--list-menu-edge", `${Math.min(trigger.right, tabs.right)}px`);
+}
+
+listMenu.addEventListener("beforetoggle", (event) => {
+  if (event.newState === "open") positionListMenu();
+});
+listTabs.addEventListener("scroll", () => listMenu.hidePopover());
+window.addEventListener("resize", () => listMenu.hidePopover());
+
+listAdd.addEventListener("click", () => {
+  if (mutating) return;
+  listMenu.hidePopover();
+  listMenuTrigger.focus({ preventScroll: true });
+  openListDialog();
+});
 emptyListAdd.addEventListener("click", () => openListDialog());
 listRename.addEventListener("click", () => {
-  const list = lists.find((item) => item.id === currentView);
-  if (!list || mutating) return;
-  listMenu.open = false;
-  openListDialog(list);
-});
-listDialog.addEventListener("close", () => {
-  if (listPendingRename) listMenuTrigger.focus();
-  listPendingRename = undefined;
+  if (!lists.length || mutating) return;
+  listMenu.hidePopover();
+  listMenuTrigger.focus({ preventScroll: true });
+  openListDialog(true);
 });
 listCancel.addEventListener("click", () => listDialog.close());
+listEditSelection.addEventListener("change", updateListEditName);
 listNameInput.addEventListener("input", () => listNameInput.setCustomValidity(""));
 listForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const name = listNameInput.value.trim();
-  const pending = listPendingRename;
+  const editing = !listEditSelection.disabled;
+  const pending = editing ? lists.find((list) => list.id === listEditSelection.value) : undefined;
+  if (editing && !pending) return;
   if (!name) {
     listNameInput.setCustomValidity("목록 이름을 입력해 주세요.");
     listNameInput.reportValidity();
@@ -885,7 +1038,7 @@ listForm.addEventListener("submit", (event) => {
 
 listOrder.addEventListener("click", () => {
   if (mutating || lists.length < 2) return;
-  listMenu.open = false;
+  listMenu.hidePopover();
   listOrderDialog.querySelector(".dialog-error")?.remove();
   listOrderStatus.textContent = "";
   renderListOrder();
@@ -895,44 +1048,34 @@ listOrder.addEventListener("click", () => {
 listOrderClose.addEventListener("click", () => listOrderDialog.close());
 
 listDelete.addEventListener("click", () => {
-  const list = lists.find((item) => item.id === currentView);
-  if (!list || mutating) return;
-  listPendingDeletion = list;
-  listMenu.open = false;
-  const count = tasks.filter((task) => task.scope === list.id).length;
-  listDeleteDetail.textContent = `‘${list.name}’ 목록의 할 일 ${count}개와 카테고리가 모두 삭제돼요. 삭제한 내용은 되돌릴 수 없어요.`;
+  if (!lists.length || mutating) return;
+  listMenu.hidePopover();
+  listMenuTrigger.focus({ preventScroll: true });
+  populateListSelection(listDeleteSelection);
+  updateListDeleteDetail();
   listDeleteDialog.querySelector(".dialog-error")?.remove();
   listDeleteDialog.showModal();
 });
 
-document.addEventListener("click", (event) => {
-  for (const menu of document.querySelectorAll(".list-menu[open]")) {
-    if (!menu.contains(event.target)) menu.open = false;
-  }
-});
+function updateListDeleteDetail() {
+  const id = listDeleteSelection.value;
+  const count = tasks.filter((task) => task.scope === id).length;
+  listDeleteDetail.textContent = `‘${listName(id)}’ 목록의 할 일 ${count}개와 카테고리가 모두 삭제돼요. 삭제한 내용은 되돌릴 수 없어요.`;
+}
 
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
-  const menu = event.target.closest(".list-menu[open]");
-  if (!menu) return;
-  menu.open = false;
-  menu.querySelector(":scope > summary").focus();
-});
-
+listDeleteSelection.addEventListener("change", updateListDeleteDetail);
 listDeleteCancel.addEventListener("click", () => listDeleteDialog.close());
 listDeleteForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (listPendingDeletion) deleteList(listPendingDeletion);
-});
-listDeleteDialog.addEventListener("close", () => {
-  if (listName(listPendingDeletion?.id)) listMenuTrigger.focus();
-  listPendingDeletion = undefined;
+  const list = lists.find((item) => item.id === listDeleteSelection.value);
+  if (list) deleteList(list);
 });
 
 deleteCompleted.addEventListener("click", () => {
-  if (mutating || deleteCompleted.hidden) return;
+  if (mutating || floatingDeleteActions.hidden) return;
   const id = currentView;
   const taskIds = tasks.filter((task) => task.scope === id && task.done).map((task) => task.id);
+  floatingMenu.close();
   completedPendingDeletion = { id, taskIds };
   deleteCompletedDetail.textContent = `‘${listName(id)}’ 목록의 완료 항목 ${taskIds.length}개를 삭제할까요? 삭제한 항목은 되돌릴 수 없어요.`;
   deleteCompletedDialog.querySelector(".dialog-error")?.remove();
@@ -949,7 +1092,7 @@ deleteCompletedForm.addEventListener("submit", (event) => {
   mutate({ action: "deleteCompletedTasks", ...completedPendingDeletion }, () => {
     deleteCompletedDialog.close();
     renderState();
-    if (deleteCompleted.hidden) filters.find((button) => button.dataset.filter === currentFilter)?.focus();
+    if (floatingTrigger.hidden) filters.find((button) => button.dataset.filter === currentFilter)?.focus();
     announcement.textContent = "완료 항목 삭제를 마쳤어요.";
   });
 });

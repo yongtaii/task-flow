@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS categories (
     id TEXT PRIMARY KEY, scope TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
     name TEXT NOT NULL, UNIQUE(scope, name)
 );
+CREATE TABLE IF NOT EXISTS category_positions (
+    category_id TEXT PRIMARY KEY REFERENCES categories(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, scope TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
     category TEXT REFERENCES categories(id) ON DELETE SET NULL,
@@ -36,6 +40,17 @@ CREATE TABLE IF NOT EXISTS retired (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMAR
 LIST_QUERY = """SELECT lists.id, lists.name FROM lists
 LEFT JOIN list_positions ON list_positions.list_id = lists.id
 ORDER BY list_positions.position IS NULL, list_positions.position, lists.created, lists.rowid"""
+
+
+def ordered_categories(db, scope=None):
+    query = """SELECT categories.id, categories.name, categories.scope FROM categories
+    LEFT JOIN category_positions ON category_positions.category_id = categories.id"""
+    params = ()
+    if scope is not None:
+        query += " WHERE categories.scope = ?"
+        params = (scope,)
+    query += " ORDER BY category_positions.position IS NULL, category_positions.position, categories.rowid"
+    return db.execute(query, params)
 
 
 class RequestError(Exception):
@@ -64,7 +79,7 @@ def database(path, write=False):
 def state(db):
     return {
         "lists": [dict(row) for row in db.execute(LIST_QUERY)],
-        "categories": [dict(row) for row in db.execute("SELECT id, name, scope FROM categories ORDER BY rowid")],
+        "categories": [dict(row) for row in ordered_categories(db)],
         "tasks": [
             {"id": row["id"], "title": row["title"], "scope": row["scope"],
              "categoryId": row["category"] or "", "done": bool(row["done"])}
@@ -165,6 +180,22 @@ def apply_action(db, data):
             raise RequestError(404, "이 카테고리는 이미 삭제됐어요.")
         name = required_text(data.get("name"), 40)
         db.execute("UPDATE categories SET name = ? WHERE id = ?", (name, item_id))
+    elif action == "moveCategory":
+        category = exists(db, "categories", item_id)
+        target_id = required_id(data.get("targetId"))
+        target = exists(db, "categories", target_id)
+        position = data.get("position")
+        if category is None or target is None or target["scope"] != category["scope"]:
+            raise RequestError(409, "같은 목록의 카테고리만 순서를 바꿀 수 있어요.")
+        if position not in ("before", "after"):
+            raise RequestError(400, "이동할 위치를 확인해 주세요.")
+        if item_id == target_id:
+            return
+        order = [row["id"] for row in ordered_categories(db, category["scope"])]
+        order.remove(item_id)
+        order.insert(order.index(target_id) + (position == "after"), item_id)
+        db.executemany("""INSERT INTO category_positions (position, category_id) VALUES (?, ?)
+                       ON CONFLICT(category_id) DO UPDATE SET position = excluded.position""", enumerate(order))
     elif action == "deleteCategory":
         db.execute("INSERT OR IGNORE INTO retired VALUES ('category', ?)", (item_id,))
         db.execute("DELETE FROM categories WHERE id = ?", (item_id,))
