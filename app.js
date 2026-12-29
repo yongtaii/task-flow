@@ -391,15 +391,18 @@ function editTaskTitle(task, row, titleButton) {
   document.getSelection()?.collapse(editor, editor.childNodes.length);
 
   let saving = false;
+  let closed = false;
 
   function closeEditor(restoreFocus) {
+    if (closed) return;
+    closed = true;
     editor.remove();
     titleButton.hidden = false;
     if (restoreFocus) titleButton.focus();
   }
 
   async function saveTitle(restoreFocus) {
-    if (saving || !editor.isConnected) return;
+    if (saving || closed || !editor.isConnected) return;
     const title = editor.innerText.replace(/\s*[\r\n]+\s*/g, " ").trim();
     if (!title || title.length > 160) {
       announcement.textContent = "할 일 제목을 1~160자로 입력해 주세요.";
@@ -877,15 +880,18 @@ function editSectionName(row, title, category) {
   editor.focus();
   editor.setSelectionRange(editor.value.length, editor.value.length);
   let saving = false;
+  let closed = false;
 
   function closeEditor(restoreFocus) {
+    if (closed) return;
+    closed = true;
     editor.remove();
     title.hidden = false;
     if (restoreFocus) title.focus();
   }
 
   async function saveName(restoreFocus) {
-    if (saving || !editor.isConnected) return;
+    if (saving || closed || !editor.isConnected) return;
     const name = editor.value.trim();
     if (name === category.name) {
       closeEditor(restoreFocus);
