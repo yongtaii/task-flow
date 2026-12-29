@@ -2,36 +2,29 @@
 <html lang="ko">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="theme-color" content="#f5f5f7">
     <title>Task Flow — 할 일</title>
-    <link rel="stylesheet" href="style.css?v=list-order">
-    <script src="app.js?v=list-order" defer></script>
+    <link rel="stylesheet" href="style.css?v=mobile-spacing">
+    <script src="app.js?v=top-list-tabs" defer></script>
   </head>
   <body>
-    <header class="site-header">
-      <div class="shell header-content">
-        <a class="brand" href="index.html"><span class="brand-icon" aria-hidden="true"></span>Task Flow</a>
-      </div>
-    </header>
-
     <div class="shell connection-panel" id="connection-panel">
       <p id="connection-status" role="status">할 일 목록을 불러오는 중이에요.</p>
       <button class="text-button" type="button" id="connection-retry" hidden>다시 연결</button>
     </div>
 
     <div class="shell workspace" id="workspace" hidden>
-      <aside class="sidebar">
-        <nav aria-label="할 일 목록" id="task-navigation">
-          <div class="sidebar-heading">
-            <h2>목록</h2>
-            <button type="button" id="list-toggle" class="list-toggle" aria-label="목록 추가" aria-haspopup="dialog" aria-controls="list-dialog"><span aria-hidden="true" class="plus-icon"></span></button>
-          </div>
+      <header class="list-header">
+        <div class="list-header-actions">
+          <button type="button" id="list-toggle" class="list-toggle" aria-label="목록 추가" title="목록 추가" aria-haspopup="dialog" aria-controls="list-dialog"><span aria-hidden="true" class="plus-icon"></span></button>
+        </div>
+        <nav class="list-navigation" aria-label="할 일 목록" id="task-navigation">
           <div class="view-tabs">
             <div class="editable-lists" id="editable-lists"></div>
           </div>
         </nav>
-      </aside>
+      </header>
 
       <main class="board" aria-labelledby="page-title">
         <div id="import-note" class="import-note" hidden>
@@ -73,7 +66,10 @@
             <button type="button" data-filter="active" aria-pressed="true"><span>진행 중</span><span class="filter-count" aria-hidden="true"></span></button>
             <button type="button" data-filter="done" aria-pressed="false"><span>완료</span><span class="filter-count" aria-hidden="true"></span></button>
           </div>
-          <button class="category-toggle" type="button" id="category-toggle" aria-label="카테고리 추가" aria-haspopup="dialog" aria-controls="category-dialog">카테고리 추가</button>
+          <div class="board-toolbar-actions">
+            <button class="text-button delete-button" type="button" id="delete-completed" aria-haspopup="dialog" aria-controls="delete-completed-dialog" hidden>완료 항목 전체 삭제</button>
+            <button class="category-toggle" type="button" id="category-toggle" aria-label="카테고리 추가" aria-haspopup="dialog" aria-controls="category-dialog">카테고리 추가</button>
+          </div>
         </div>
 
         <div class="category-groups" id="category-groups"></div>
@@ -157,6 +153,16 @@
         <p id="list-delete-detail"></p>
         <div class="dialog-actions">
           <button class="text-button" id="list-delete-cancel" type="button" autofocus>취소</button>
+          <button class="add-button destructive-button" type="submit">삭제</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="delete-completed-dialog" class="app-dialog" aria-labelledby="delete-completed-title" aria-describedby="delete-completed-detail">
+      <form id="delete-completed-form" class="dialog-form">
+        <h2 id="delete-completed-title">완료 항목 전체 삭제</h2>
+        <p id="delete-completed-detail"></p>
+        <div class="dialog-actions">
+          <button class="text-button" id="delete-completed-cancel" type="button" autofocus>취소</button>
           <button class="add-button destructive-button" type="submit">삭제</button>
         </div>
       </form>

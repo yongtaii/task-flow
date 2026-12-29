@@ -57,6 +57,11 @@ const listDeleteDialog = document.querySelector("#list-delete-dialog");
 const listDeleteDetail = document.querySelector("#list-delete-detail");
 const listDeleteForm = document.querySelector("#list-delete-form");
 const listDeleteCancel = document.querySelector("#list-delete-cancel");
+const deleteCompleted = document.querySelector("#delete-completed");
+const deleteCompletedDialog = document.querySelector("#delete-completed-dialog");
+const deleteCompletedForm = document.querySelector("#delete-completed-form");
+const deleteCompletedDetail = document.querySelector("#delete-completed-detail");
+const deleteCompletedCancel = document.querySelector("#delete-completed-cancel");
 const filters = [...document.querySelectorAll("[data-filter]")];
 
 let currentView = "";
@@ -70,6 +75,7 @@ let lastState = "";
 let legacyData;
 const collapsedGroups = new Set();
 let listPendingDeletion;
+let completedPendingDeletion;
 let categoryPendingDeletion;
 let taskPendingEdit;
 let listPendingRename;
@@ -194,9 +200,6 @@ function renderEditableLists() {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.view = list.id;
-    const icon = document.createElement("span");
-    icon.className = "nav-icon";
-    icon.setAttribute("aria-hidden", "true");
     const name = document.createElement("span");
     name.className = "list-name";
     name.textContent = list.name;
@@ -204,7 +207,7 @@ function renderEditableLists() {
     count.className = "view-count";
     count.setAttribute("aria-hidden", "true");
     button.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight");
-    button.append(icon, name, count);
+    button.append(name, count);
     button.addEventListener("keydown", (event) => {
       if (!event.altKey) return;
       const direction = ["ArrowUp", "ArrowLeft"].includes(event.key) ? -1
@@ -409,11 +412,9 @@ function createTaskMenu(task, row, canMove) {
   return menu;
 }
 
-function enableTaskDrag(label, task, row) {
-  let suppressClick = false;
-
+function enableTaskDrag(surface, task, row) {
   function startGesture(startEvent, startPoint, touch) {
-    if (mutating || taskDragging || startEvent.target.closest("input")) return;
+    if (mutating || taskDragging) return;
 
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
@@ -424,6 +425,7 @@ function enableTaskDrag(label, task, row) {
     let timer;
     let frame;
     let preview;
+    let topInset = 0;
     let destinations = [];
     let target;
     let moved = false;
@@ -445,7 +447,8 @@ function enableTaskDrag(label, task, row) {
         return;
       }
       const edge = Math.min(64, innerHeight / 4);
-      const offset = y < edge ? y - edge : Math.max(0, y - innerHeight + edge);
+      const topEdge = topInset + edge;
+      const offset = y < topEdge ? y - topEdge : Math.max(0, y - innerHeight + edge);
       if (moved && offset && target !== uncategorizedDrop) {
         window.scrollBy(0, Math.sign(offset) * Math.min(18, Math.ceil(Math.abs(offset) / 5)));
         updatePreview();
@@ -459,7 +462,7 @@ function enableTaskDrag(label, task, row) {
         return;
       }
       taskDragging = true;
-      suppressClick = true;
+      topInset = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
       row.classList.add("dragging");
       destinations = [...groups.children].filter((group) =>
         group.matches("[data-category-id]") && group.dataset.categoryId !== task.categoryId
@@ -526,7 +529,7 @@ function enableTaskDrag(label, task, row) {
       window.addEventListener("touchmove", (event) => move(event, event.touches[0]), { ...options, passive: false });
       window.addEventListener("touchend", (event) => finish(event, event.changedTouches[0]), { ...options, passive: false });
       window.addEventListener("touchcancel", () => finish(), options);
-      label.addEventListener("contextmenu", (event) => event.preventDefault(), options);
+      surface.addEventListener("contextmenu", (event) => event.preventDefault(), options);
     } else {
       window.addEventListener("pointermove", (event) => {
         if (event.pointerId === startEvent.pointerId) move(event, event);
@@ -538,18 +541,14 @@ function enableTaskDrag(label, task, row) {
     }
   }
 
-  label.addEventListener("pointerdown", (event) => {
-    suppressClick = false;
+  surface.addEventListener("pointerdown", (event) => {
     if (event.pointerType !== "touch" && event.isPrimary && event.button === 0) {
       startGesture(event, event, false);
     }
   });
-  label.addEventListener("touchstart", (event) => {
+  surface.addEventListener("touchstart", (event) => {
     if (event.touches.length === 1) startGesture(event, event.touches[0], true);
   }, { passive: true });
-  label.addEventListener("click", (event) => {
-    if (suppressClick) event.preventDefault();
-  });
 }
 
 function createTaskRow(task) {
@@ -557,10 +556,11 @@ function createTaskRow(task) {
   row.className = "task";
   row.dataset.id = task.id;
 
-  const label = document.createElement("label");
-  label.className = "task-label";
+  const content = document.createElement("div");
+  content.className = "task-content";
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
+  checkbox.setAttribute("aria-label", task.title);
   checkbox.checked = task.done;
   checkbox.addEventListener("change", async () => {
     checkbox.disabled = true;
@@ -577,13 +577,13 @@ function createTaskRow(task) {
   text.className = "task-text";
   text.append(title);
 
-  label.append(checkbox, text);
-  row.append(label);
+  content.append(checkbox, text);
+  row.append(content);
 
   const canMove = categories.some((category) => category.scope === task.scope);
   if (canMove) {
-    label.classList.add("movable-task-label");
-    enableTaskDrag(label, task, row);
+    text.classList.add("movable-task-text");
+    enableTaskDrag(text, task, row);
   }
 
   row.append(createTaskMenu(task, row, canMove));
@@ -678,9 +678,11 @@ function render() {
   listOrder.hidden = lists.length < 2;
   const visibleTasks = tasks.filter((task) => task.scope === currentView);
   const activeCount = visibleTasks.filter((task) => !task.done).length;
+  const completedCount = visibleTasks.length - activeCount;
+  deleteCompleted.hidden = currentFilter !== "done" || completedCount === 0;
   for (const button of filters) {
     const done = button.dataset.filter === "done";
-    const count = done ? visibleTasks.length - activeCount : activeCount;
+    const count = done ? completedCount : activeCount;
     button.setAttribute("aria-pressed", String(button.dataset.filter === currentFilter));
     button.querySelector(".filter-count").textContent = count;
     button.setAttribute("aria-label", `${done ? "완료" : "진행 중"} ${count}개`);
@@ -815,7 +817,9 @@ categoryForm.addEventListener("submit", (event) => {
 
 navigation.addEventListener("click", (event) => {
   const button = event.target.closest("[data-view]");
-  if (button && button.dataset.view !== currentView) setView(button.dataset.view);
+  if (!button || button.dataset.view === currentView) return;
+  setView(button.dataset.view);
+  window.scrollTo(0, 0);
 });
 
 function openListDialog(list) {
@@ -923,6 +927,31 @@ listDeleteForm.addEventListener("submit", (event) => {
 listDeleteDialog.addEventListener("close", () => {
   if (listName(listPendingDeletion?.id)) listMenuTrigger.focus();
   listPendingDeletion = undefined;
+});
+
+deleteCompleted.addEventListener("click", () => {
+  if (mutating || deleteCompleted.hidden) return;
+  const id = currentView;
+  const taskIds = tasks.filter((task) => task.scope === id && task.done).map((task) => task.id);
+  completedPendingDeletion = { id, taskIds };
+  deleteCompletedDetail.textContent = `‘${listName(id)}’ 목록의 완료 항목 ${taskIds.length}개를 삭제할까요? 삭제한 항목은 되돌릴 수 없어요.`;
+  deleteCompletedDialog.querySelector(".dialog-error")?.remove();
+  deleteCompletedDialog.showModal();
+});
+
+deleteCompletedCancel.addEventListener("click", () => deleteCompletedDialog.close());
+deleteCompletedDialog.addEventListener("close", () => {
+  completedPendingDeletion = undefined;
+});
+deleteCompletedForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!completedPendingDeletion) return;
+  mutate({ action: "deleteCompletedTasks", ...completedPendingDeletion }, () => {
+    deleteCompletedDialog.close();
+    renderState();
+    if (deleteCompleted.hidden) filters.find((button) => button.dataset.filter === currentFilter)?.focus();
+    announcement.textContent = "완료 항목 삭제를 마쳤어요.";
+  });
 });
 
 for (const button of filters) {

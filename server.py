@@ -177,6 +177,15 @@ def apply_action(db, data):
     elif action == "deleteTask":
         db.execute("INSERT OR IGNORE INTO retired VALUES ('task', ?)", (item_id,))
         db.execute("DELETE FROM tasks WHERE id = ?", (item_id,))
+    elif action == "deleteCompletedTasks":
+        scope = require_list(db, item_id)
+        task_ids = data.get("taskIds")
+        if not isinstance(task_ids, list) or not all(valid_id(task_id) for task_id in task_ids):
+            raise RequestError(400, "삭제할 완료 항목을 확인해 주세요.")
+        targets = [(task_id, scope) for task_id in task_ids]
+        db.executemany("""INSERT OR IGNORE INTO retired SELECT 'task', id FROM tasks
+                       WHERE id = ? AND scope = ? AND done != 0""", targets)
+        db.executemany("DELETE FROM tasks WHERE id = ? AND scope = ? AND done != 0", targets)
     elif action in ("editTask", "setDone", "moveTask"):
         task = exists(db, "tasks", item_id)
         if task is None:
