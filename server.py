@@ -18,6 +18,10 @@ ARCHIVE = "list-legacy-archive"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS list_positions (
+    list_id TEXT PRIMARY KEY REFERENCES lists(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS categories (
     id TEXT PRIMARY KEY, scope TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
     name TEXT NOT NULL, UNIQUE(scope, name)
@@ -29,6 +33,9 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE TABLE IF NOT EXISTS retired (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(kind, id));
 """
+LIST_QUERY = """SELECT lists.id, lists.name FROM lists
+LEFT JOIN list_positions ON list_positions.list_id = lists.id
+ORDER BY list_positions.position IS NULL, list_positions.position, lists.created, lists.rowid"""
 
 
 class RequestError(Exception):
@@ -56,7 +63,7 @@ def database(path, write=False):
 
 def state(db):
     return {
-        "lists": [dict(row) for row in db.execute("SELECT id, name FROM lists ORDER BY created, rowid")],
+        "lists": [dict(row) for row in db.execute(LIST_QUERY)],
         "categories": [dict(row) for row in db.execute("SELECT id, name, scope FROM categories ORDER BY rowid")],
         "tasks": [
             {"id": row["id"], "title": row["title"], "scope": row["scope"],
@@ -124,8 +131,27 @@ def apply_action(db, data):
         name = required_text(data.get("name"), 32)
         if name == "전체 할 일" or not item_id.startswith("list-"):
             raise RequestError(400, "다른 목록 이름을 입력해 주세요.")
-        db.execute("INSERT INTO lists VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
+        db.execute("INSERT INTO lists (id, name, created) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
                    (item_id, name, int(time.time())))
+    elif action == "renameList":
+        require_list(db, item_id)
+        name = required_text(data.get("name"), 32)
+        if name == "전체 할 일":
+            raise RequestError(400, "다른 목록 이름을 입력해 주세요.")
+        db.execute("UPDATE lists SET name = ? WHERE id = ?", (name, item_id))
+    elif action == "moveList":
+        require_list(db, item_id)
+        target_id = require_list(db, data.get("targetId"))
+        position = data.get("position")
+        if position not in ("before", "after"):
+            raise RequestError(400, "이동할 위치를 확인해 주세요.")
+        if item_id == target_id:
+            return
+        order = [row["id"] for row in db.execute(LIST_QUERY)]
+        order.remove(item_id)
+        order.insert(order.index(target_id) + (position == "after"), item_id)
+        db.executemany("""INSERT INTO list_positions (position, list_id) VALUES (?, ?)
+                       ON CONFLICT(list_id) DO UPDATE SET position = excluded.position""", enumerate(order))
     elif action == "deleteList":
         delete_list(db, item_id)
     elif action == "addCategory":
@@ -134,6 +160,11 @@ def apply_action(db, data):
         name = required_text(data.get("name"), 40)
         db.execute("INSERT INTO categories VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
                    (item_id, scope, name))
+    elif action == "renameCategory":
+        if not exists(db, "categories", item_id):
+            raise RequestError(404, "이 카테고리는 이미 삭제됐어요.")
+        name = required_text(data.get("name"), 40)
+        db.execute("UPDATE categories SET name = ? WHERE id = ?", (name, item_id))
     elif action == "deleteCategory":
         db.execute("INSERT OR IGNORE INTO retired VALUES ('category', ?)", (item_id,))
         db.execute("DELETE FROM categories WHERE id = ?", (item_id,))
@@ -212,7 +243,7 @@ def import_legacy(db, raw):
             number += 1
             suffix = f" ({number})"
             name = original[:32 - len(suffix)] + suffix
-        db.execute("INSERT INTO lists VALUES (?, ?, ?)", (scope, name, int(time.time())))
+        db.execute("INSERT INTO lists (id, name, created) VALUES (?, ?, ?)", (scope, name, int(time.time())))
 
     category_ids = {}
     for row in pending_categories:
@@ -334,6 +365,16 @@ def seed_default_lists(db):
     db.execute("INSERT INTO app_metadata VALUES ('lists-initialized')")
 
 
+def initialize_database(db_path):
+    connection = sqlite3.connect(db_path)
+    with connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.executescript(SCHEMA)
+    connection.close()
+    with database(db_path, write=True) as db:
+        seed_default_lists(db)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, required=True)
@@ -344,13 +385,7 @@ def main():
     args = parser.parse_args()
     db_path = args.data / "task-flow.sqlite3"
     os.umask(0o077)
-    connection = sqlite3.connect(db_path)
-    with connection:
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.executescript(SCHEMA)
-    connection.close()
-    with database(db_path, write=True) as db:
-        seed_default_lists(db)
+    initialize_database(db_path)
 
     if args.test_port is None:
         if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
