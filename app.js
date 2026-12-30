@@ -808,7 +808,7 @@ function finishRowSwipe(commit, x) {
   if (!commit) return;
   suppressSwipeClick = row.surface;
   const distance = x - startX;
-  const shouldOpen = startOpen ? distance <= 28 : distance < -28;
+  const shouldOpen = startOpen ? distance < 20 : distance <= -20;
   setOpenSwipeRow(shouldOpen ? row : undefined);
 }
 
@@ -826,18 +826,18 @@ function enableSwipeDelete(owner, surface, label, onDelete) {
   owner.append(action);
   const row = { owner, surface, action };
 
-  surface.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "touch" || !event.isPrimary || mutating ||
-        event.target.closest(".task-title-editor")) return;
+  surface.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1 || mutating || event.target.closest(".task-title-editor")) return;
+    const touch = event.changedTouches[0];
     rowSwipe = {
       row,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
+      touchId: touch.identifier,
+      startX: touch.clientX,
+      startY: touch.clientY,
       startOpen: openSwipeRow === row,
       tracking: false,
     };
-  });
+  }, { passive: true });
   surface.addEventListener("keydown", (event) => {
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     if (mutating || event.target.closest(".task-title-editor")) return;
@@ -849,7 +849,6 @@ function enableSwipeDelete(owner, surface, label, onDelete) {
 
 document.addEventListener("pointerdown", (event) => {
   suppressSwipeClick = undefined;
-  if (!event.isPrimary && event.pointerType === "touch") finishRowSwipe(false);
   if (event.target.closest("dialog[open]")) return;
   if (openSwipeRow && !openSwipeRow.surface.contains(event.target) && !openSwipeRow.action.contains(event.target)) {
     setOpenSwipeRow();
@@ -874,18 +873,29 @@ groups.addEventListener("click", (event) => {
     event.stopPropagation();
   }
 }, { capture: true });
-window.addEventListener("pointermove", (event) => {
-  if (event.pointerId !== rowSwipe?.pointerId) return;
+document.addEventListener("touchstart", (event) => {
+  if (event.touches.length > 1) finishRowSwipe(false);
+}, { capture: true, passive: true });
+groups.addEventListener("touchmove", (event) => {
+  if (!rowSwipe) return;
+  const touch = [...event.changedTouches].find((point) => point.identifier === rowSwipe.touchId);
+  if (!touch) return;
   const { row, startX, startY, startOpen } = rowSwipe;
   if (taskDragging || mutating || !row.owner.isConnected) {
     finishRowSwipe(false);
     return;
   }
-  const x = event.clientX - startX;
-  const y = event.clientY - startY;
+  const x = touch.clientX - startX;
+  const y = touch.clientY - startY;
   if (!rowSwipe.tracking) {
-    if (Math.hypot(x, y) < 10) return;
-    if (Math.abs(x) < Math.abs(y) * 1.5 || (!startOpen && x > 0)) {
+    const horizontal = Math.abs(x);
+    const vertical = Math.abs(y);
+    if (vertical >= 10 && vertical > horizontal * 1.25) {
+      finishRowSwipe(false);
+      return;
+    }
+    if (horizontal < 8 || horizontal < vertical * 1.1) return;
+    if (!startOpen && x > 0) {
       finishRowSwipe(false);
       return;
     }
@@ -893,16 +903,19 @@ window.addEventListener("pointermove", (event) => {
     row.owner.classList.add("swipe-tracking");
     listSwipe = undefined;
   }
+  if (event.cancelable) event.preventDefault();
   const width = row.action.offsetWidth;
   const offset = Math.max(-width, Math.min(0, x - (startOpen ? width : 0)));
   row.owner.style.setProperty("--swipe-offset", `${offset}px`);
-}, { passive: true });
-window.addEventListener("pointerup", (event) => {
-  if (event.pointerId === rowSwipe?.pointerId) finishRowSwipe(true, event.clientX);
-});
-window.addEventListener("pointercancel", (event) => {
-  if (event.pointerId === rowSwipe?.pointerId) finishRowSwipe(false);
-});
+}, { capture: true, passive: false });
+groups.addEventListener("touchend", (event) => {
+  if (!rowSwipe) return;
+  const touch = [...event.changedTouches].find((point) => point.identifier === rowSwipe.touchId);
+  if (!touch) return;
+  if (rowSwipe.tracking && event.cancelable) event.preventDefault();
+  finishRowSwipe(true, touch.clientX);
+}, { passive: false });
+groups.addEventListener("touchcancel", () => finishRowSwipe(false));
 window.addEventListener("blur", () => finishRowSwipe(false));
 
 function createTaskRow(task) {
@@ -1411,7 +1424,13 @@ board.addEventListener("pointerdown", (event) => {
   listSwipe = undefined;
   if (!event.isPrimary || !currentView || mutating || taskDragging ||
       event.target.closest("button:not(.task-title), input, a, summary, .task-title-editor")) return;
-  listSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY, view: currentView };
+  listSwipe = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    view: currentView,
+    overTask: Boolean(event.target.closest(".task-content")),
+  };
 });
 
 board.addEventListener("pointercancel", (event) => {
@@ -1420,11 +1439,12 @@ board.addEventListener("pointercancel", (event) => {
 
 board.addEventListener("pointerup", (event) => {
   if (event.pointerId !== listSwipe?.id) return;
-  const { x, y, view } = listSwipe;
+  const { x, y, view, overTask } = listSwipe;
   listSwipe = undefined;
   if (view !== currentView || mutating || taskDragging) return;
   const horizontal = event.clientX - x;
   const vertical = event.clientY - y;
+  if (overTask && horizontal < 0) return;
   if (Math.abs(horizontal) < 56 || Math.abs(horizontal) < Math.abs(vertical) * 1.5) return;
   const index = lists.findIndex((list) => list.id === view);
   const next = lists[index + (horizontal < 0 ? 1 : -1)];
@@ -1579,12 +1599,14 @@ importButton.addEventListener("click", () => {
 
 let refreshing = false;
 async function refresh() {
-  if (workspace.hidden || document.hidden || mutating || refreshing || taskDragging || document.querySelector("dialog[open], .task-title-editor")) return;
+  if (workspace.hidden || document.hidden || mutating || refreshing || taskDragging || rowSwipe || openSwipeRow ||
+      document.querySelector("dialog[open], .task-title-editor")) return;
   const stateAtStart = stateGeneration;
   refreshing = true;
   try {
     const state = await request("state");
-    if (stateAtStart !== stateGeneration || taskDragging || document.querySelector("dialog[open], .task-title-editor")) return;
+    if (stateAtStart !== stateGeneration || taskDragging || rowSwipe || openSwipeRow ||
+        document.querySelector("dialog[open], .task-title-editor")) return;
     if (JSON.stringify(state) !== lastState) {
       setData(state);
       renderState();

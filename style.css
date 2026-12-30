@@ -195,18 +195,18 @@ input::placeholder { color: var(--muted); }
 .task-title { display: block; min-width: 0; min-height: 44px; padding: max(0px, calc((44px - 1lh) / 2)) 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: text; text-align: left; overflow-wrap: anywhere; }
 .task-title-editor:focus { outline: none; }
 .swipe-delete { --swipe-width: 76px; --swipe-offset: 0px; }
+.swipe-delete > .task-content, .swipe-delete > details > summary { touch-action: pan-y pinch-zoom; }
 .swipe-open { --swipe-offset: calc(0px - var(--swipe-width)); }
 .swipe-delete > .swipe-content, .swipe-delete > details > summary > .swipe-content { transform: translateX(var(--swipe-offset)); }
-.swipe-delete-button { z-index: 1; justify-self: end; align-self: start; width: var(--swipe-width); min-height: 44px; padding: 0 10px; border: 0; border-radius: var(--pill); background: var(--destructive); color: var(--on-dark); font-size: 14px; font-weight: 650; visibility: hidden; clip-path: inset(0 0 0 calc(var(--swipe-width) + var(--swipe-offset))); }
+.swipe-delete-button { z-index: 1; justify-self: end; align-self: start; width: var(--swipe-width); min-height: 44px; padding: 0 10px; border: 0; border-radius: var(--pill); background: var(--destructive); color: var(--on-dark); font-size: 14px; font-weight: 650; visibility: hidden; }
 .swipe-delete-button:focus-visible { outline-color: var(--on-dark); outline-offset: -4px; }
 .category-group > .swipe-delete-button { margin-top: 2px; }
 .task > .swipe-delete-button { position: absolute; inset: 1px 0 1px auto; }
 .swipe-open > .swipe-delete-button, .swipe-tracking > .swipe-delete-button { visibility: visible; }
-.swipe-tracking > .swipe-delete-button { pointer-events: none; }
+.swipe-tracking > .swipe-delete-button { pointer-events: none; clip-path: inset(0 0 0 calc(var(--swipe-width) + var(--swipe-offset))); }
 @media (prefers-reduced-motion: no-preference) {
   .swipe-delete:not(.swipe-tracking) > .swipe-content,
   .swipe-delete:not(.swipe-tracking) > details > summary > .swipe-content { transition: transform .18s ease-out; }
-  .swipe-delete:not(.swipe-tracking) > .swipe-delete-button { transition: clip-path .18s ease-out; }
 }
 .movable-task-text { user-select: none; }
 .task.dragging { opacity: .45; }
