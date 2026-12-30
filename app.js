@@ -502,7 +502,8 @@ listContextMenu.addEventListener("close", () => { pressedListBackdrop = false; }
 window.addEventListener("resize", () => listContextMenu.close());
 listContextRename.addEventListener("click", () => {
   listContextMenu.close();
-  openListDialog(listContextMenu.dataset.listId);
+  const id = listContextMenu.dataset.listId;
+  openListDialog(id, [...editableListContainer.children].find((tab) => tab.dataset.view === id));
 });
 listContextDelete.addEventListener("click", () => {
   listContextMenu.close();
@@ -560,8 +561,8 @@ function renderAfterTaskChange(row, control) {
   nextControl.focus();
 }
 
-function moveTask(task, row, categoryId, afterMove) {
-  return mutate({ action: "moveTask", id: task.id, categoryId }, () => {
+function moveTask(task, row, categoryId, afterMove, placement) {
+  return mutate({ action: "moveTask", id: task.id, categoryId, ...placement }, () => {
     if (moveDialog.open) moveDialog.close();
     collapsedGroups.delete(`${task.scope}:${categoryId}`);
     renderAfterTaskChange(row, ".task-title");
@@ -653,22 +654,40 @@ function editTaskTitle(task, row, titleButton) {
   editor.addEventListener("blur", () => saveTitle(false));
 }
 
-function createTaskDropGap(destination, task, height, order) {
+function createTaskDropSlots(destination, task, height) {
   const details = destination.querySelector("details");
   const list = details?.open ? details.querySelector(".task-list") : null;
-  const gap = document.createElement(list ? "li" : "div");
-  gap.className = "task-drop-gap";
-  gap.setAttribute("aria-hidden", "true");
-  gap.style.setProperty("--task-drop-height", `${height}px`);
-  if (list) {
-    // The API retains the global task order when moving between sections.
-    const index = order.get(task.id);
-    const next = [...list.querySelectorAll(".task")].find((item) => order.get(item.dataset.id) > index);
-    list.insertBefore(gap, next ?? null);
-  } else {
-    destination.append(gap);
+  const rows = list ? [...list.querySelectorAll(".task")] : [];
+  const slots = [];
+  function addSlot(next, placement) {
+    const gap = document.createElement(list ? "li" : "div");
+    gap.className = "task-drop-gap";
+    gap.setAttribute("aria-hidden", "true");
+    gap.style.setProperty("--task-drop-height", `${height}px`);
+    if (list) list.insertBefore(gap, next ?? null);
+    else destination.append(gap);
+    slots.push({ gap, placement });
   }
-  return gap;
+  if (rows.length) {
+    for (const row of rows) addSlot(row, { targetId: row.dataset.id, position: "before" });
+    addSlot(null, { targetId: rows[rows.length - 1].dataset.id, position: "after" });
+  } else {
+    // A collapsed section has one visible drop position: the top of its matching tasks.
+    const first = tasks.find((item) => item.scope === task.scope && item.done === task.done &&
+      item.categoryId === destination.dataset.categoryId && item.id !== task.id);
+    addSlot(null, first ? { targetId: first.id, position: "before" } : undefined);
+  }
+  return { rows, slots };
+}
+
+function taskDropSlotAtY(dropSlots, y) {
+  if (!dropSlots) return undefined;
+  const { rows, slots } = dropSlots;
+  const index = rows.findIndex((row) => {
+    const bounds = row.getBoundingClientRect();
+    return y < bounds.top + bounds.height / 2;
+  });
+  return slots[index < 0 ? slots.length - 1 : index];
 }
 
 function enableTaskDrag(surface, task, row) {
@@ -692,8 +711,9 @@ function enableTaskDrag(surface, task, row) {
     let previewOffsetY = 0;
     let topInset = 0;
     let destinations = [];
-    let gaps = [];
+    const dropSlots = new Map();
     let target;
+    let targetSlot;
     let moved = false;
     let held = false;
 
@@ -702,10 +722,17 @@ function enableTaskDrag(surface, task, row) {
       preview.style.top = `${Math.max(4, Math.min(y - previewOffsetY, innerHeight - preview.offsetHeight - 4))}px`;
       const next = document.elementFromPoint(x, y)?.closest("[data-category-id]");
       const destination = destinations.includes(next) ? next : undefined;
-      if (target === destination) return;
-      target?.classList.remove("drop-target");
-      destination?.classList.add("drop-target");
-      target = destination;
+      const slot = taskDropSlotAtY(dropSlots.get(destination), y);
+      if (target !== destination) {
+        target?.classList.remove("drop-target");
+        destination?.classList.add("drop-target");
+        target = destination;
+      }
+      if (targetSlot !== slot) {
+        targetSlot?.gap.classList.remove("is-active");
+        slot?.gap.classList.add("is-active");
+        targetSlot = slot;
+      }
     }
 
     function scrollAtEdge() {
@@ -745,9 +772,9 @@ function enableTaskDrag(surface, task, row) {
         uncategorizedDrop.hidden = false;
         destinations.push(uncategorizedDrop);
       }
-      const order = new Map(tasks.map((item, index) => [item.id, index]));
-      gaps = destinations.filter((destination) => destination !== uncategorizedDrop)
-        .map((destination) => createTaskDropGap(destination, task, bounds.height, order));
+      for (const destination of destinations) {
+        if (destination !== uncategorizedDrop) dropSlots.set(destination, createTaskDropSlots(destination, task, bounds.height));
+      }
       preview = document.createElement("div");
       preview.className = "drag-preview task-drag-preview";
       const width = Math.max(1, Math.min(bounds.width, 420, innerWidth - 16));
@@ -800,7 +827,7 @@ function enableTaskDrag(surface, task, row) {
       taskDragging = false;
       function cleanup() {
         destinations.forEach((destination) => destination.classList.remove("drop-target"));
-        gaps.forEach((gap) => gap.remove());
+        for (const { slots } of dropSlots.values()) slots.forEach(({ gap }) => gap.remove());
         uncategorizedDrop.hidden = true;
         preview?.remove();
         row.classList.remove("dragging");
@@ -817,7 +844,7 @@ function enableTaskDrag(surface, task, row) {
               { opacity: 1, transform: "translateY(0)" },
             ], { duration: 180, easing: "ease-out" });
           }
-        }).then((saved) => { if (!saved) cleanup(); });
+        }, targetSlot?.placement).then((saved) => { if (!saved) cleanup(); });
       } else {
         cleanup();
         if (point && row.isConnected && touch && !moved) openMoveDialog(task, row);
@@ -1155,13 +1182,57 @@ if (visualViewport) {
   positionDialogs();
 }
 
+function showEntryDialog(dialog, field, opener, menu) {
+  const root = document.documentElement;
+  if (root.classList.contains("entry-dialog-open")) return;
+  const view = currentView;
+  const scrollX = window.scrollX;
+  const scrollY = Math.max(0, window.scrollY);
+  const tabsX = listTabs.scrollLeft;
+  const bounds = workspace.getBoundingClientRect();
+  const pageTop = Math.max(0, -bounds.top);
+  const touch = root.hasAttribute("data-touch-input") || window.matchMedia("(pointer: coarse)").matches;
+  const properties = {
+    "--entry-page-left": `${bounds.left}px`,
+    "--entry-page-width": `${bounds.width}px`,
+    "--entry-page-height": `${window.innerHeight}px`,
+    "--entry-page-bottom": getComputedStyle(workspace).marginBottom,
+  };
+  for (const [key, value] of Object.entries(properties)) root.style.setProperty(key, value);
+  root.classList.add("entry-dialog-open");
+  workspace.scrollTop = pageTop;
+
+  dialog.addEventListener("close", () => {
+    root.classList.remove("entry-dialog-open");
+    for (const key of Object.keys(properties)) root.style.removeProperty(key);
+    workspace.scrollTop = 0;
+    if (currentView === view) {
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+      listTabs.scrollLeft = tabsX;
+      window.scrollTo(scrollX, scrollY);
+    } else {
+      // Adding a new list deliberately navigates to it.
+      window.scrollTo(0, 0);
+    }
+  }, { once: true });
+
+  if (menu?.open) menu.close();
+  dialog.showModal();
+  // Let touch users open the keyboard by tapping the field, not as a side
+  // effect of displaying the modal. Keep desktop keyboard entry immediate.
+  if (touch) dialog.querySelector("h2").focus({ preventScroll: true });
+  else field.focus({ preventScroll: true });
+  workspace.scrollTop = pageTop;
+  listTabs.scrollLeft = tabsX;
+  return { touch };
+}
+
 taskToggle.addEventListener("click", () => {
   if (mutating) return;
-  floatingMenu.close();
   form.reset();
   input.setCustomValidity("");
   taskDialog.querySelector(".dialog-error")?.remove();
-  taskDialog.showModal();
+  showEntryDialog(taskDialog, input, floatingTrigger, floatingMenu);
 });
 taskCancel.addEventListener("click", () => taskDialog.close());
 
@@ -1223,7 +1294,7 @@ function openCategoryDialog() {
   categoryForm.reset();
   categoryInput.setCustomValidity("");
   categoryDialog.querySelector(".dialog-error")?.remove();
-  categoryDialog.showModal();
+  showEntryDialog(categoryDialog, categoryInput, floatingTrigger, floatingMenu);
 }
 categoryCancel.addEventListener("click", () => categoryDialog.close());
 
@@ -1349,7 +1420,6 @@ categoryToggle.addEventListener("click", () => {
 floatingMenu.addEventListener("close", () => setSectionActionsExpanded(false));
 sectionAdd.addEventListener("click", () => {
   if (mutating) return;
-  floatingMenu.close();
   openCategoryDialog();
 });
 sectionEdit.addEventListener("click", () => {
@@ -1588,7 +1658,7 @@ board.addEventListener("pointerup", (event) => {
   }
 });
 
-function openListDialog(id = "") {
+function openListDialog(id = "", opener = listAddTrigger) {
   const name = listName(id);
   if (mutating || (id && !name)) return;
   listForm.reset();
@@ -1598,12 +1668,12 @@ function openListDialog(id = "") {
   listNameInput.value = name ?? "";
   listNameInput.setCustomValidity("");
   listDialog.querySelector(".dialog-error")?.remove();
-  listDialog.showModal();
-  if (id) listNameInput.select();
+  const opened = showEntryDialog(listDialog, listNameInput, opener);
+  if (id && opened && !opened.touch) listNameInput.select();
 }
 
 listAddTrigger.addEventListener("click", () => openListDialog());
-emptyListAdd.addEventListener("click", () => openListDialog());
+emptyListAdd.addEventListener("click", () => openListDialog("", emptyListAdd));
 listCancel.addEventListener("click", () => listDialog.close());
 listNameInput.addEventListener("input", () => listNameInput.setCustomValidity(""));
 listForm.addEventListener("submit", (event) => {

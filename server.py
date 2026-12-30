@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     category TEXT REFERENCES categories(id) ON DELETE SET NULL,
     title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS task_positions (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS retired (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(kind, id));
 """
 LIST_QUERY = """SELECT lists.id, lists.name FROM lists
@@ -56,6 +60,23 @@ def ordered_categories(db, scope=None):
 def store_category_order(db, order):
     db.executemany("""INSERT INTO category_positions (position, category_id) VALUES (?, ?)
                    ON CONFLICT(category_id) DO UPDATE SET position = excluded.position""", enumerate(order))
+
+
+def ordered_tasks(db, scope=None):
+    query = """SELECT tasks.* FROM tasks
+    LEFT JOIN task_positions ON task_positions.task_id = tasks.id"""
+    params = ()
+    if scope is not None:
+        query += " WHERE tasks.scope = ?"
+        params = (scope,)
+    # Unpositioned tasks retain their original newest-first order and new tasks appear first.
+    query += " ORDER BY task_positions.position IS NOT NULL, task_positions.position, tasks.rowid DESC"
+    return db.execute(query, params)
+
+
+def store_task_order(db, order):
+    db.executemany("""INSERT INTO task_positions (position, task_id) VALUES (?, ?)
+                   ON CONFLICT(task_id) DO UPDATE SET position = excluded.position""", enumerate(order))
 
 
 class RequestError(Exception):
@@ -88,7 +109,7 @@ def state(db):
         "tasks": [
             {"id": row["id"], "title": row["title"], "scope": row["scope"],
              "categoryId": row["category"] or "", "done": bool(row["done"])}
-            for row in db.execute("SELECT * FROM tasks ORDER BY rowid DESC")
+            for row in ordered_tasks(db)
         ],
     }
 
@@ -259,6 +280,19 @@ def apply_action(db, data):
             db.execute("UPDATE tasks SET done = ? WHERE id = ?", (done, item_id))
         else:
             category = resolve_category(db, data.get("categoryId"), task["scope"])
+            if "targetId" in data or "position" in data:
+                target_id = required_id(data.get("targetId"))
+                position = data.get("position")
+                if position not in ("before", "after") or target_id == item_id:
+                    raise RequestError(400, "이동할 위치를 확인해 주세요.")
+                target = exists(db, "tasks", target_id)
+                if (target is None or target["scope"] != task["scope"] or target["category"] != category
+                        or bool(target["done"]) != bool(task["done"])):
+                    raise RequestError(409, "이동할 위치가 변경됐어요. 다시 시도해 주세요.")
+                order = [row["id"] for row in ordered_tasks(db, task["scope"])]
+                order.remove(item_id)
+                order.insert(order.index(target_id) + (position == "after"), item_id)
+                store_task_order(db, order)
             db.execute("UPDATE tasks SET category = ? WHERE id = ?", (category, item_id))
     else:
         raise RequestError(400, "요청을 확인해 주세요.")
