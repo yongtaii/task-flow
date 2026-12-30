@@ -210,28 +210,46 @@ input::placeholder { color: var(--muted); }
 .task-content > input { appearance: none; display: grid; flex: 0 0 20px; place-items: center; width: 20px; height: 20px; margin: 0; border: 1.5px solid var(--control-line); border-radius: 50%; background: var(--canvas); color: var(--on-dark); cursor: pointer; }
 .task-content > input:checked { border-color: var(--blue); background: var(--blue); }
 .task-content > input:checked + .task-text .task-title { color: var(--muted); text-decoration: line-through; }
+.task-pin-marker { display: grid; flex: 0 0 20px; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 8px; background: transparent; font: 18px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.task-pin-marker:hover { background: var(--parchment); }
 .task-text { display: grid; flex: 1; align-self: stretch; align-content: center; min-width: 0; }
 .task-title { display: block; min-width: 0; min-height: 44px; padding: max(0px, calc((44px - 1lh) / 2)) 0; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 17px; line-height: 1.55; cursor: text; text-align: left; overflow-wrap: anywhere; }
 .task-title-editor:focus { outline: none; }
-.swipe-delete { --swipe-width: 76px; --swipe-offset: 0px; }
+.swipe-delete { --swipe-width: 76px; --swipe-offset: 0px; --swipe-progress: 0; --swipe-duration: .26s; --swipe-easing: cubic-bezier(.22,.75,.25,1); }
+.swipe-with-pin { --swipe-width: 172px; }
 .swipe-delete > .task-content, .swipe-delete > details > summary { touch-action: pan-y pinch-zoom; }
-.swipe-open { --swipe-offset: calc(0px - var(--swipe-width)); }
+.swipe-open { --swipe-offset: calc(0px - var(--swipe-width)); --swipe-progress: 1; }
 .swipe-delete > .swipe-content, .swipe-delete > details > summary > .swipe-content { transform: translateX(var(--swipe-offset)); }
 .swipe-delete-button { z-index: 1; justify-self: end; align-self: start; width: var(--swipe-width); min-height: 44px; padding: 0 10px; border: 0; border-radius: var(--pill); background: var(--destructive); color: var(--on-dark); font-size: 15px; font-weight: 600; visibility: hidden; }
 .swipe-delete-button:focus-visible { outline-color: var(--on-dark); outline-offset: -4px; }
 .category-group > .swipe-delete-button { margin-top: 2px; }
 .task > .swipe-delete-button { position: absolute; inset: 1px 0 1px auto; }
-.swipe-open > .swipe-delete-button, .swipe-tracking > .swipe-delete-button { visibility: visible; }
-.swipe-tracking > .swipe-delete-button { pointer-events: none; clip-path: inset(0 0 0 calc(var(--swipe-width) + var(--swipe-offset))); }
+.task > .swipe-actions { position: absolute; z-index: 1; inset: 1px 0 1px auto; display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 4px; width: var(--swipe-width); visibility: hidden; }
+.swipe-actions > :is(.swipe-pin-button, .swipe-delete-button) { width: 100%; min-height: 44px; align-self: stretch; padding: 0 8px; border: 0; border-radius: var(--pill); font-size: 15px; font-weight: 600; white-space: nowrap; visibility: inherit; }
+.swipe-pin-button { background: var(--blue); color: var(--on-dark); }
+.swipe-pin-button:focus-visible { outline-color: var(--on-dark); outline-offset: -4px; }
+/* Reveal the action strip with the same offset as the row, including while it settles. */
+.swipe-delete > :is(.swipe-delete-button, .swipe-actions) {
+  clip-path: inset(0 0 0 calc(var(--swipe-width) + var(--swipe-offset)));
+  opacity: calc(.55 + .45 * var(--swipe-progress));
+  pointer-events: none;
+}
+.swipe-open > :is(.swipe-delete-button, .swipe-actions),
+.swipe-tracking > :is(.swipe-delete-button, .swipe-actions) { visibility: visible; }
+.swipe-open:not(.swipe-tracking) > :is(.swipe-delete-button, .swipe-actions) { pointer-events: auto; }
 @media (prefers-reduced-motion: no-preference) {
   .swipe-delete:not(.swipe-tracking) > .swipe-content,
-  .swipe-delete:not(.swipe-tracking) > details > summary > .swipe-content { transition: transform .18s ease-out; }
+  .swipe-delete:not(.swipe-tracking) > details > summary > .swipe-content { transition: transform var(--swipe-duration) var(--swipe-easing); }
+  .swipe-delete:not(.swipe-tracking) > :is(.swipe-delete-button, .swipe-actions) {
+    transition: clip-path var(--swipe-duration) var(--swipe-easing),
+      opacity var(--swipe-duration) var(--swipe-easing),
+      visibility 0s linear var(--swipe-duration);
+  }
+  .swipe-open:not(.swipe-tracking) > :is(.swipe-delete-button, .swipe-actions) { transition-delay: 0s, 0s, 0s; }
 }
 .movable-task-text { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .drag-selection-locked, .drag-selection-locked * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }
-.task.dragging { background: transparent; }
-.task.dragging::before { content: ""; position: absolute; inset: 3px 0; border-radius: 10px; background: var(--pearl); pointer-events: none; }
-.task.dragging .task-content { opacity: 0; }
+.task.dragging { height: 0; min-height: 0; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
 .task.dragging .movable-task-text { cursor: grabbing; }
 .uncategorized-drop { position: fixed; z-index: 4; right: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); left: max(16px, env(safe-area-inset-left)); max-width: 420px; margin-inline: auto; padding: 16px; border: 0; border-radius: 14px; background: var(--canvas); color: var(--muted); box-shadow: 0 4px 18px rgb(0 0 0 / .13); text-align: center; }
 .uncategorized-drop.drop-target { background: var(--parchment); color: var(--ink); transform: scale(.98); }
@@ -241,6 +259,7 @@ input::placeholder { color: var(--muted); }
 .task-drag-preview-check { display: grid; place-items: center; flex: 0 0 20px; height: 20px; border: 1.5px solid var(--control-line); border-radius: 50%; }
 .task-drag-preview-check.checked { border-color: var(--blue); background: var(--blue); color: var(--on-dark); }
 .task-drag-preview-check.checked::after { content: "✓"; font-size: 13px; }
+.task-drag-preview-check.pinned { border: 0; font: 18px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
 .task-drag-preview-title { display: -webkit-box; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 @media (prefers-reduced-motion: no-preference) {
   .task-drag-preview { animation: task-lift .16s cubic-bezier(.22,.8,.25,1) both; }
@@ -262,6 +281,10 @@ input::placeholder { color: var(--muted); }
   .dialog-field input:focus { outline: none; background: #e8e8ed; }
 }
 .app-dialog .dialog-error { margin: 0; }
+.emoji-picker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 4px; max-height: min(240px, 34dvh); padding: 3px; overflow-y: auto; overscroll-behavior: contain; }
+.emoji-picker-grid button { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 4px; border: 0; border-radius: 10px; background: transparent; font: 25px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.emoji-picker-grid button:hover { background: var(--parchment); }
+.emoji-picker-grid button[aria-pressed="true"] { background: var(--blue-tint); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .dialog-actions :is(.add-button, .text-button) { min-width: 80px; padding-inline: 14px; font-size: 15px; font-weight: 600; }
 .dialog-actions .text-button { background: var(--parchment); color: var(--ink); }
@@ -324,7 +347,7 @@ input::placeholder { color: var(--muted); }
   .category-groups > .group-empty { padding: 28px 16px; }
   .task-content { gap: 4px; padding-left: 0; }
   .task-title { font-size: 17px; line-height: 1.55; }
-  .task-content > input { flex-basis: 44px; width: 44px; height: 44px; }
+  .task-content > input, .task-pin-marker { flex-basis: 44px; width: 44px; height: 44px; }
 
   .app-dialog {
     --dialog-top: max(14px, env(safe-area-inset-top));

@@ -15,6 +15,11 @@ from urllib.parse import urlsplit
 
 DEFAULT_LISTS = (("assigned", "담당 할 일"), ("requested", "요청 할 일"))
 ARCHIVE = "list-legacy-archive"
+DEFAULT_PIN_EMOJI = "⭐"
+# One emoji, including skin tones, joined emoji, flags and keycaps.
+EMOJI_BASE = r"[\U0001F000-\U0001FAFF\u2194-\u21FF\u2300-\u23FF\u25A0-\u27BF\u2934\u2935\u2B00-\u2BFF\u3030\u303D\u3297\u3299\u00A9\u00AE\u203C\u2049\u2122\u2139]"
+EMOJI_PART = EMOJI_BASE + r"\uFE0F?[\U0001F3FB-\U0001F3FF]?"
+PIN_EMOJI_PATTERN = re.compile(r"(?:[0-9#*]\uFE0F?\u20E3|[\U0001F1E6-\U0001F1FF]{2}|\U0001F3F4[\U000E0020-\U000E007E]+\U000E007F|" + EMOJI_PART + r"(?:\u200D" + EMOJI_PART + r")*)")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created INTEGER NOT NULL DEFAULT 0);
@@ -38,6 +43,10 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE TABLE IF NOT EXISTS task_positions (
     task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
     position INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_pins (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    emoji TEXT NOT NULL DEFAULT '⭐'
 );
 CREATE TABLE IF NOT EXISTS retired (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(kind, id));
 """
@@ -63,8 +72,9 @@ def store_category_order(db, order):
 
 
 def ordered_tasks(db, scope=None):
-    query = """SELECT tasks.* FROM tasks
-    LEFT JOIN task_positions ON task_positions.task_id = tasks.id"""
+    query = """SELECT tasks.*, task_pins.task_id IS NOT NULL AS pinned, task_pins.emoji AS emoji FROM tasks
+    LEFT JOIN task_positions ON task_positions.task_id = tasks.id
+    LEFT JOIN task_pins ON task_pins.task_id = tasks.id"""
     params = ()
     if scope is not None:
         query += " WHERE tasks.scope = ?"
@@ -108,7 +118,8 @@ def state(db):
         "categories": [dict(row) for row in ordered_categories(db)],
         "tasks": [
             {"id": row["id"], "title": row["title"], "scope": row["scope"],
-             "categoryId": row["category"] or "", "done": bool(row["done"])}
+             "categoryId": row["category"] or "", "done": bool(row["done"]) and not bool(row["pinned"]),
+             "pinned": bool(row["pinned"]), "emoji": row["emoji"] or ""}
             for row in ordered_tasks(db)
         ],
     }
@@ -264,9 +275,11 @@ def apply_action(db, data):
             raise RequestError(400, "삭제할 완료 항목을 확인해 주세요.")
         targets = [(task_id, scope) for task_id in task_ids]
         db.executemany("""INSERT OR IGNORE INTO retired SELECT 'task', id FROM tasks
-                       WHERE id = ? AND scope = ? AND done != 0""", targets)
-        db.executemany("DELETE FROM tasks WHERE id = ? AND scope = ? AND done != 0", targets)
-    elif action in ("editTask", "setDone", "moveTask"):
+                       WHERE id = ? AND scope = ? AND done != 0
+                       AND NOT EXISTS (SELECT 1 FROM task_pins WHERE task_id = tasks.id)""", targets)
+        db.executemany("""DELETE FROM tasks WHERE id = ? AND scope = ? AND done != 0
+                       AND NOT EXISTS (SELECT 1 FROM task_pins WHERE task_id = tasks.id)""", targets)
+    elif action in ("editTask", "setDone", "setPinned", "moveTask"):
         task = exists(db, "tasks", item_id)
         if task is None:
             raise RequestError(404, "이 할 일은 이미 삭제됐어요.")
@@ -277,7 +290,25 @@ def apply_action(db, data):
             done = data.get("done")
             if not isinstance(done, bool):
                 raise RequestError(400, "완료 상태를 확인해 주세요.")
+            if done and db.execute("SELECT 1 FROM task_pins WHERE task_id = ?", (item_id,)).fetchone():
+                raise RequestError(409, "고정된 항목은 고정 해제 후 완료할 수 있어요.")
             db.execute("UPDATE tasks SET done = ? WHERE id = ?", (done, item_id))
+        elif action == "setPinned":
+            pinned = data.get("pinned")
+            if not isinstance(pinned, bool):
+                raise RequestError(400, "고정 상태를 확인해 주세요.")
+            if pinned:
+                if "emoji" in data:
+                    emoji = data["emoji"]
+                    if not isinstance(emoji, str) or not 1 <= len(emoji) <= 32 or not PIN_EMOJI_PATTERN.fullmatch(emoji):
+                        raise RequestError(400, "이모지 하나를 선택하거나 입력해 주세요.")
+                    db.execute("""INSERT INTO task_pins (task_id, emoji) VALUES (?, ?)
+                                  ON CONFLICT(task_id) DO UPDATE SET emoji = excluded.emoji""", (item_id, emoji))
+                else:
+                    db.execute("INSERT OR IGNORE INTO task_pins (task_id, emoji) VALUES (?, ?)", (item_id, DEFAULT_PIN_EMOJI))
+                db.execute("UPDATE tasks SET done = 0 WHERE id = ?", (item_id,))
+            else:
+                db.execute("DELETE FROM task_pins WHERE task_id = ?", (item_id,))
         else:
             category = resolve_category(db, data.get("categoryId"), task["scope"])
             if "targetId" in data or "position" in data:
@@ -470,6 +501,8 @@ def initialize_database(db_path):
         connection.executescript(SCHEMA)
     connection.close()
     with database(db_path, write=True) as db:
+        if "emoji" not in {row["name"] for row in db.execute("PRAGMA table_info(task_pins)")}:
+            db.execute("ALTER TABLE task_pins ADD COLUMN emoji TEXT NOT NULL DEFAULT '⭐'")
         seed_default_lists(db)
 
 

@@ -1,5 +1,7 @@
 const storageKey = "task-flow.tasks.v1";
 const viewStorageKey = "task-flow.view.v1";
+const defaultPinEmoji = "⭐";
+const pinEmojiChoices = ["⭐", "📌", "📝", "📋", "📁", "📚", "💡", "💻", "💼", "📅", "📞", "✉️", "🏠", "🛒", "💳", "💰", "🚗", "✈️", "🎯", "🚀", "❤️", "💙", "🌿", "☀️", "🌙", "🍀", "🔥", "✨", "🎁", "🎵", "🏃", "💪", "☕", "🍎", "😊", "👀", "🔔", "🔑", "🧩", "✅", "⚠️", "❗"];
 const emptyMessages = {
   active: "진행 중인 할 일이 없어요.",
   done: "완료한 할 일이 없어요.",
@@ -37,6 +39,11 @@ const moveDialog = document.querySelector("#move-dialog");
 const moveTaskName = document.querySelector("#move-task-name");
 const moveOptions = document.querySelector("#move-options");
 const moveCancel = document.querySelector("#move-cancel");
+const pinEmojiDialog = document.querySelector("#pin-emoji-dialog");
+const pinEmojiForm = document.querySelector("#pin-emoji-form");
+const pinEmojiOptions = document.querySelector("#pin-emoji-options");
+const pinEmojiInput = document.querySelector("#pin-emoji-input");
+const pinEmojiCancel = document.querySelector("#pin-emoji-cancel");
 const groups = document.querySelector("#category-groups");
 const uncategorizedDrop = document.querySelector("#uncategorized-drop");
 const pageTitle = document.querySelector("#page-title");
@@ -88,6 +95,7 @@ let legacyData;
 const collapsedGroups = new Set();
 let completedPendingDeletion;
 let categoryPendingDeletion;
+let pinEmojiTarget;
 let sectionDrag;
 let sectionOrderAtOpen = [];
 let sectionNameSave;
@@ -568,7 +576,9 @@ function moveTask(task, row, categoryId, afterMove, placement) {
     renderAfterTaskChange(row, ".task-title");
     afterMove?.();
     const name = categories.find((category) => category.id === categoryId)?.name ?? "미분류 할 일";
-    announcement.textContent = `${task.title}: ${name}(으)로 이동했어요.`;
+    announcement.textContent = categoryId === task.categoryId
+      ? `${task.title}: 순서를 변경했어요.`
+      : `${task.title}: ${name}(으)로 이동했어요.`;
   });
 }
 
@@ -657,7 +667,9 @@ function editTaskTitle(task, row, titleButton) {
 function createTaskDropSlots(destination, task, height) {
   const details = destination.querySelector("details");
   const list = details?.open ? details.querySelector(".task-list") : null;
-  const rows = list ? [...list.querySelectorAll(".task")] : [];
+  const allRows = list ? [...list.querySelectorAll(".task")] : [];
+  const originalIndex = allRows.findIndex((row) => row.dataset.id === task.id);
+  const rows = allRows.filter((row) => row.dataset.id !== task.id);
   const slots = [];
   function addSlot(next, placement) {
     const gap = document.createElement(list ? "li" : "div");
@@ -677,7 +689,7 @@ function createTaskDropSlots(destination, task, height) {
       item.categoryId === destination.dataset.categoryId && item.id !== task.id);
     addSlot(null, first ? { targetId: first.id, position: "before" } : undefined);
   }
-  return { rows, slots };
+  return { rows, slots, originalSlot: slots[originalIndex] };
 }
 
 function taskDropSlotAtY(dropSlots, y) {
@@ -714,6 +726,7 @@ function enableTaskDrag(surface, task, row) {
     const dropSlots = new Map();
     let target;
     let targetSlot;
+    let originalSlot;
     let moved = false;
     let held = false;
 
@@ -765,9 +778,7 @@ function enableTaskDrag(surface, task, row) {
       topInset = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
       const bounds = row.getBoundingClientRect();
       row.classList.add("dragging");
-      destinations = [...groups.children].filter((group) =>
-        group.matches("[data-category-id]") && group.dataset.categoryId !== task.categoryId
-      );
+      destinations = [...groups.children].filter((group) => group.matches("[data-category-id]"));
       if (task.categoryId && !destinations.some((group) => group.dataset.categoryId === "")) {
         uncategorizedDrop.hidden = false;
         destinations.push(uncategorizedDrop);
@@ -775,6 +786,12 @@ function enableTaskDrag(surface, task, row) {
       for (const destination of destinations) {
         if (destination !== uncategorizedDrop) dropSlots.set(destination, createTaskDropSlots(destination, task, bounds.height));
       }
+      // Replace the lifted row with a single moving gap, including in its own section.
+      target = row.closest(".category-group");
+      originalSlot = dropSlots.get(target)?.originalSlot;
+      targetSlot = originalSlot;
+      targetSlot?.gap.classList.add("is-active");
+      target?.classList.add("drop-target");
       preview = document.createElement("div");
       preview.className = "drag-preview task-drag-preview";
       const width = Math.max(1, Math.min(bounds.width, 420, innerWidth - 16));
@@ -782,7 +799,8 @@ function enableTaskDrag(surface, task, row) {
       previewOffsetX = Math.max(0, Math.min(width, (startX - bounds.left) * width / Math.max(1, bounds.width)));
       previewOffsetY = Math.max(0, startY - bounds.top);
       const check = document.createElement("span");
-      check.className = `task-drag-preview-check${task.done ? " checked" : ""}`;
+      check.className = `task-drag-preview-check${task.pinned ? " pinned" : task.done ? " checked" : ""}`;
+      if (task.pinned) check.textContent = task.emoji || defaultPinEmoji;
       const title = document.createElement("span");
       title.className = "task-drag-preview-title";
       title.textContent = task.title;
@@ -832,7 +850,8 @@ function enableTaskDrag(surface, task, row) {
         preview?.remove();
         row.classList.remove("dragging");
       }
-      if (point && row.isConnected && moved && target) {
+      if (point && row.isConnected && moved && target &&
+          (target.dataset.categoryId !== task.categoryId || (targetSlot && targetSlot !== originalSlot && targetSlot.placement))) {
         const categoryId = target.dataset.categoryId;
         // Keep the open space and lifted card visible while saving the move.
         moveTask(task, row, categoryId, () => {
@@ -847,7 +866,10 @@ function enableTaskDrag(surface, task, row) {
         }, targetSlot?.placement).then((saved) => { if (!saved) cleanup(); });
       } else {
         cleanup();
-        if (point && row.isConnected && touch && !moved) openMoveDialog(task, row);
+        if (point && row.isConnected && touch && !moved &&
+            (task.categoryId || categories.some((category) => category.scope === task.scope))) {
+          openMoveDialog(task, row);
+        }
       }
     }
 
@@ -895,12 +917,12 @@ function setOpenSwipeRow(row) {
   if (openSwipeRow === row) return;
   if (openSwipeRow) {
     openSwipeRow.owner.classList.remove("swipe-open");
-    openSwipeRow.action.tabIndex = -1;
+    openSwipeRow.buttons.forEach((button) => { button.tabIndex = -1; });
   }
   openSwipeRow = row;
   if (row) {
     row.owner.classList.add("swipe-open");
-    row.action.tabIndex = 0;
+    row.buttons.forEach((button) => { button.tabIndex = 0; });
   }
 }
 
@@ -911,6 +933,7 @@ function finishRowSwipe(commit, x) {
   if (!tracking) return;
   row.owner.classList.remove("swipe-tracking");
   row.owner.style.removeProperty("--swipe-offset");
+  row.owner.style.removeProperty("--swipe-progress");
   if (!commit) return;
   suppressSwipeClick = row.surface;
   const distance = x - startX;
@@ -918,7 +941,7 @@ function finishRowSwipe(commit, x) {
   setOpenSwipeRow(shouldOpen ? row : undefined);
 }
 
-function enableSwipeDelete(owner, surface, label, onDelete) {
+function enableSwipeDelete(owner, surface, label, onDelete, pinOption) {
   owner.classList.add("swipe-delete");
   const shortcutTarget = surface.querySelector(".task-title") ?? surface;
   shortcutTarget.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
@@ -929,8 +952,25 @@ function enableSwipeDelete(owner, surface, label, onDelete) {
   action.setAttribute("aria-label", `${label} 삭제`);
   action.tabIndex = -1;
   action.addEventListener("click", onDelete);
-  owner.append(action);
-  const row = { owner, surface, action };
+  let actionArea = action;
+  const buttons = [action];
+  if (pinOption) {
+    owner.classList.add("swipe-with-pin");
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = "swipe-pin-button";
+    pin.textContent = pinOption.pinned ? "고정 해제" : "고정";
+    pin.setAttribute("aria-label", `${label} ${pin.textContent}`);
+    if (!pinOption.pinned) pin.setAttribute("aria-haspopup", "dialog");
+    pin.tabIndex = -1;
+    pin.addEventListener("click", pinOption.toggle);
+    actionArea = document.createElement("div");
+    actionArea.className = "swipe-actions";
+    actionArea.append(pin, action);
+    buttons.unshift(pin);
+  }
+  owner.append(actionArea);
+  const row = { owner, surface, action: actionArea, buttons };
 
   surface.addEventListener("touchstart", (event) => {
     if (event.touches.length !== 1 || mutating || event.target.closest(".task-title-editor")) return;
@@ -949,7 +989,7 @@ function enableSwipeDelete(owner, surface, label, onDelete) {
     if (mutating || event.target.closest(".task-title-editor")) return;
     event.preventDefault();
     setOpenSwipeRow(row);
-    action.focus({ preventScroll: true });
+    buttons[0].focus({ preventScroll: true });
   });
 }
 
@@ -965,7 +1005,7 @@ document.addEventListener("keydown", (event) => {
   finishRowSwipe(false);
   if (openSwipeRow) {
     const { surface, action } = openSwipeRow;
-    if (document.activeElement === action) {
+    if (action.contains(document.activeElement)) {
       (surface.querySelector(".task-title") ?? surface).focus({ preventScroll: true });
     }
     setOpenSwipeRow();
@@ -1013,6 +1053,7 @@ groups.addEventListener("touchmove", (event) => {
   const width = row.action.offsetWidth;
   const offset = Math.max(-width, Math.min(0, x - (startOpen ? width : 0)));
   row.owner.style.setProperty("--swipe-offset", `${offset}px`);
+  row.owner.style.setProperty("--swipe-progress", String(width ? -offset / width : 0));
 }, { capture: true, passive: false });
 groups.addEventListener("touchend", (event) => {
   if (!rowSwipe) return;
@@ -1031,36 +1072,63 @@ function createTaskRow(task) {
 
   const content = document.createElement("div");
   content.className = "task-content swipe-content";
-  const checkbox = document.createElement("input");
-  checkbox.type = "checkbox";
-  checkbox.setAttribute("aria-label", task.title);
-  checkbox.checked = task.done;
-  checkbox.addEventListener("change", async () => {
-    checkbox.disabled = true;
-    const saved = await mutate({ action: "setDone", id: task.id, done: checkbox.checked },
-      () => renderAfterTaskChange(row, 'input[type="checkbox"]'));
-    if (!saved) checkbox.checked = task.done;
-    checkbox.disabled = false;
-  });
+  let marker;
+  if (task.pinned) {
+    row.classList.add("task-pinned");
+    marker = document.createElement("button");
+    marker.type = "button";
+    marker.className = "task-pin-marker";
+    marker.textContent = task.emoji || defaultPinEmoji;
+    marker.setAttribute("aria-label", `${task.title} 이모지 변경`);
+    marker.setAttribute("aria-haspopup", "dialog");
+    marker.addEventListener("click", () => openPinEmojiDialog(task, row));
+  } else {
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.setAttribute("aria-label", task.title);
+    checkbox.checked = task.done;
+    checkbox.addEventListener("change", async () => {
+      checkbox.disabled = true;
+      const saved = await mutate({ action: "setDone", id: task.id, done: checkbox.checked },
+        () => renderAfterTaskChange(row, 'input[type="checkbox"]'));
+      if (!saved) checkbox.checked = task.done;
+      checkbox.disabled = false;
+    });
+    marker = checkbox;
+  }
 
   const title = document.createElement("button");
   title.type = "button";
   title.className = "task-title";
   title.textContent = task.title;
+  if (task.pinned) title.setAttribute("aria-label", `${task.title}, 고정된 항목`);
   const text = document.createElement("span");
   text.className = "task-text";
   text.append(title);
 
-  content.append(checkbox, text);
+  content.append(marker, text);
   row.append(content);
   enableSwipeDelete(row, content, task.title, () => {
     mutate({ action: "deleteTask", id: task.id }, () => {
       renderAfterTaskChange(row, ".task-title");
       announcement.textContent = `${task.title} 할 일을 삭제했어요.`;
     });
+  }, {
+    pinned: task.pinned,
+    toggle: () => {
+      if (!task.pinned) {
+        openPinEmojiDialog(task, row);
+        return;
+      }
+      mutate({ action: "setPinned", id: task.id, pinned: false }, () => {
+        renderAfterTaskChange(row, ".task-title");
+        announcement.textContent = `${task.title}: 고정 해제했어요.`;
+      });
+    },
   });
 
-  const canMove = categories.some((category) => category.scope === task.scope);
+  const canMove = categories.some((category) => category.scope === task.scope) ||
+    tasks.some((item) => item.id !== task.id && item.scope === task.scope && item.categoryId === task.categoryId && item.done === task.done);
   if (canMove) {
     title.classList.add("movable-task-text");
     enableTaskDrag(title, task, row);
@@ -1220,12 +1288,54 @@ function showEntryDialog(dialog, field, opener, menu) {
   dialog.showModal();
   // Let touch users open the keyboard by tapping the field, not as a side
   // effect of displaying the modal. Keep desktop keyboard entry immediate.
-  if (touch) dialog.querySelector("h2").focus({ preventScroll: true });
+  if (touch || !field) dialog.querySelector("h2").focus({ preventScroll: true });
   else field.focus({ preventScroll: true });
   workspace.scrollTop = pageTop;
   listTabs.scrollLeft = tabsX;
   return { touch };
 }
+
+function openPinEmojiDialog(task, row) {
+  if (mutating || taskDragging || document.querySelector("dialog[open]")) return;
+  pinEmojiTarget = { task, row };
+  pinEmojiForm.reset();
+  pinEmojiDialog.querySelector(".dialog-error")?.remove();
+  const currentEmoji = task.pinned ? (task.emoji || defaultPinEmoji) : "";
+  const choices = currentEmoji && !pinEmojiChoices.includes(currentEmoji)
+    ? [currentEmoji, ...pinEmojiChoices] : pinEmojiChoices;
+  pinEmojiOptions.replaceChildren(...choices.map((emoji) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = emoji;
+    button.setAttribute("aria-label", `${emoji} 선택`);
+    button.setAttribute("aria-pressed", String(emoji === currentEmoji));
+    button.addEventListener("click", () => savePinEmoji(emoji));
+    return button;
+  }));
+  const opener = row.querySelector(task.pinned ? ".task-pin-marker" : ".task-title");
+  setOpenSwipeRow();
+  opener?.focus({ preventScroll: true });
+  // The picker opens without activating the iPhone keyboard.
+  showEntryDialog(pinEmojiDialog, null, opener);
+}
+
+function savePinEmoji(emoji) {
+  if (mutating || !pinEmojiTarget || !pinEmojiDialog.open) return;
+  const { task, row } = pinEmojiTarget;
+  return mutate({ action: "setPinned", id: task.id, pinned: true, emoji: emoji.trim() }, () => {
+    pinEmojiDialog.close();
+    renderAfterTaskChange(row, ".task-title");
+    announcement.textContent = `${task.title}: ${task.pinned ? "이모지를 변경했어요." : "고정했어요."}`;
+  });
+}
+
+pinEmojiForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  savePinEmoji(pinEmojiInput.value);
+});
+pinEmojiCancel.addEventListener("click", () => { if (!mutating) pinEmojiDialog.close(); });
+pinEmojiDialog.addEventListener("cancel", (event) => { if (mutating) event.preventDefault(); });
+pinEmojiDialog.addEventListener("close", () => { pinEmojiTarget = undefined; });
 
 taskToggle.addEventListener("click", () => {
   if (mutating) return;

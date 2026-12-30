@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="theme-color" content="#f5f5f7">
     <title>Task Flow — 할 일</title>
-    <link rel="stylesheet" href="style.css?v=stable-entry-dialog">
-    <script src="app.js?v=stable-entry-dialog" defer></script>
+    <link rel="stylesheet" href="style.css?v=emoji-pinned-items">
+    <script src="app.js?v=emoji-pinned-items" defer></script>
   </head>
   <body>
     <div class="shell connection-panel" id="connection-panel">
@@ -132,6 +132,20 @@
           <button class="text-button" type="button" id="move-cancel">취소</button>
         </div>
       </div>
+    </dialog>
+    <dialog id="pin-emoji-dialog" class="app-dialog" aria-labelledby="pin-emoji-title">
+      <form id="pin-emoji-form" class="dialog-form">
+        <h2 id="pin-emoji-title" tabindex="-1" autofocus>이모지 선택</h2>
+        <div id="pin-emoji-options" class="emoji-picker-grid" role="group" aria-label="이모지 선택"></div>
+        <div class="dialog-field">
+          <label class="visually-hidden" for="pin-emoji-input">다른 이모지 입력</label>
+          <input id="pin-emoji-input" name="emoji" placeholder="다른 이모지 입력" maxlength="64" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" required>
+        </div>
+        <div class="dialog-actions">
+          <button class="text-button" type="button" id="pin-emoji-cancel">취소</button>
+          <button class="add-button" type="submit">적용</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="list-delete-dialog" class="app-dialog" aria-labelledby="list-delete-title" aria-describedby="list-delete-detail">
       <form id="list-delete-form" class="dialog-form">
