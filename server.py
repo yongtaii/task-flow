@@ -53,6 +53,11 @@ def ordered_categories(db, scope=None):
     return db.execute(query, params)
 
 
+def store_category_order(db, order):
+    db.executemany("""INSERT INTO category_positions (position, category_id) VALUES (?, ?)
+                   ON CONFLICT(category_id) DO UPDATE SET position = excluded.position""", enumerate(order))
+
+
 class RequestError(Exception):
     def __init__(self, status, message):
         self.status = status
@@ -203,8 +208,21 @@ def apply_action(db, data):
         order = [row["id"] for row in ordered_categories(db, category["scope"])]
         order.remove(item_id)
         order.insert(order.index(target_id) + (position == "after"), item_id)
-        db.executemany("""INSERT INTO category_positions (position, category_id) VALUES (?, ?)
-                       ON CONFLICT(category_id) DO UPDATE SET position = excluded.position""", enumerate(order))
+        store_category_order(db, order)
+    elif action == "reorderCategories":
+        scope = require_list(db, item_id)
+        order = data.get("order")
+        original = data.get("originalOrder")
+        if not all(isinstance(ids, list) and all(valid_id(value) for value in ids) for ids in (order, original)):
+            raise RequestError(400, "섹션 순서를 확인해 주세요.")
+        if len(order) != len(original) or len(set(order)) != len(order) or set(order) != set(original):
+            raise RequestError(400, "섹션 순서를 확인해 주세요.")
+        current = [row["id"] for row in ordered_categories(db, scope)]
+        if current == order:
+            return
+        if current != original:
+            raise RequestError(409, "섹션 목록이 바뀌었어요. 편집을 닫고 다시 열어 주세요.")
+        store_category_order(db, order)
     elif action == "deleteCategory":
         db.execute("INSERT OR IGNORE INTO retired VALUES ('category', ?)", (item_id,))
         db.execute("DELETE FROM categories WHERE id = ?", (item_id,))

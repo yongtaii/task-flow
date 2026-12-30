@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="theme-color" content="#f5f5f7">
     <title>Task Flow — 할 일</title>
-    <link rel="stylesheet" href="style.css?v=touch-focus">
-    <script src="app.js?v=editor-close" defer></script>
+    <link rel="stylesheet" href="style.css?v=section-edit">
+    <script src="app.js?v=section-edit" defer></script>
   </head>
   <body>
     <div class="shell connection-panel" id="connection-panel">
@@ -20,7 +20,7 @@
         <nav class="list-navigation" aria-label="할 일 목록" id="task-navigation">
           <div class="view-tabs">
             <div class="editable-lists" id="editable-lists"></div>
-            <button type="button" id="list-menu-trigger" aria-label="목록 설정" title="목록 설정" aria-haspopup="dialog" aria-controls="list-menu"><span aria-hidden="true">⋯</span></button>
+            <button type="button" id="list-add-trigger" aria-label="목록 추가" title="목록 추가" aria-haspopup="dialog" aria-controls="list-dialog"><span class="plus-icon" aria-hidden="true"></span></button>
           </div>
         </nav>
       </header>
@@ -51,22 +51,22 @@
         <p class="visually-hidden" id="announcement" role="status"></p>
       </main>
     </div>
-    <dialog class="list-settings-sheet" id="list-menu" aria-labelledby="list-menu-title">
-      <div class="list-settings-handle" aria-hidden="true"></div>
-      <h2 id="list-menu-title">목록 설정</h2>
-      <div class="list-settings-actions">
-        <button type="button" id="list-add" aria-haspopup="dialog" aria-controls="list-dialog"><span class="list-settings-icon" aria-hidden="true"><span class="plus-icon"></span></span>목록 추가</button>
-        <button type="button" id="list-rename" aria-haspopup="dialog" aria-controls="list-dialog" hidden><span class="list-settings-icon" aria-hidden="true">✎</span>목록 수정</button>
-        <button type="button" id="list-order" aria-haspopup="dialog" aria-controls="list-order-dialog" hidden><span class="list-settings-icon" aria-hidden="true">↕</span>목록 순서 변경</button>
-        <button type="button" id="list-delete" aria-haspopup="dialog" aria-controls="list-delete-dialog" hidden><span class="list-settings-icon" aria-hidden="true"><span class="trash-icon"></span></span>목록 삭제</button>
+    <dialog class="list-context-menu" id="list-context-menu" aria-label="목록 작업">
+      <span class="list-context-preview" id="list-context-preview" aria-hidden="true"></span>
+      <div class="floating-action-card">
+        <button type="button" id="list-context-rename" aria-haspopup="dialog" aria-controls="list-dialog"><span class="list-context-edit-icon" aria-hidden="true">✎</span>이름 변경</button>
+        <button type="button" id="list-context-delete" aria-haspopup="dialog" aria-controls="list-delete-dialog"><span class="trash-icon" aria-hidden="true"></span>목록 삭제</button>
       </div>
-      <button class="list-settings-close" type="button" id="list-menu-close">닫기</button>
     </dialog>
     <dialog class="floating-menu" id="floating-menu" aria-label="할 일 작업 메뉴">
       <div class="floating-actions">
         <div class="floating-action-card" id="floating-add-actions">
           <button type="button" id="task-toggle" aria-haspopup="dialog" aria-controls="task-dialog"><span class="plus-icon" aria-hidden="true"></span>새 할 일 추가</button>
-          <button type="button" id="category-toggle" aria-haspopup="dialog" aria-controls="category-settings"><span class="folder-icon" aria-hidden="true"></span>섹션 관리</button>
+          <button type="button" id="category-toggle" aria-expanded="false" aria-controls="section-actions"><span class="folder-icon" aria-hidden="true"></span>섹션 관리</button>
+          <div class="section-actions" id="section-actions" hidden>
+            <button type="button" id="section-add" aria-haspopup="dialog" aria-controls="category-dialog">새 섹션 추가</button>
+            <button type="button" id="section-edit" aria-haspopup="dialog" aria-controls="category-settings">섹션 편집</button>
+          </div>
         </div>
         <div class="floating-action-card" id="floating-delete-actions" hidden>
           <button type="button" id="delete-completed" aria-haspopup="dialog" aria-controls="delete-completed-dialog"><span class="trash-icon" aria-hidden="true"></span>완료 항목 전체 삭제</button>
@@ -90,10 +90,6 @@
     <dialog id="list-dialog" class="app-dialog" aria-labelledby="list-dialog-title">
       <form id="list-form" class="dialog-form">
         <h2 id="list-dialog-title">목록 추가</h2>
-        <div class="dialog-field" id="list-edit-field" hidden>
-          <label for="list-edit-selection">수정할 목록</label>
-          <select id="list-edit-selection" required disabled></select>
-        </div>
         <div class="dialog-field">
           <label for="list-name">목록 이름</label>
           <input id="list-name" placeholder="예: 개인 프로젝트" maxlength="32" required>
@@ -106,7 +102,7 @@
     </dialog>
     <dialog id="category-dialog" class="app-dialog" aria-labelledby="category-dialog-title">
       <form id="category-form" class="dialog-form">
-        <h2 id="category-dialog-title">섹션 추가</h2>
+        <h2 id="category-dialog-title">새 섹션 추가</h2>
         <div class="dialog-field">
           <label for="category-input">섹션 이름</label>
           <input id="category-input" name="category" placeholder="예: 업무" maxlength="40" required autofocus>
@@ -137,23 +133,9 @@
         </div>
       </div>
     </dialog>
-    <dialog id="list-order-dialog" class="app-dialog" aria-labelledby="list-order-title">
-      <div class="dialog-form">
-        <h2 id="list-order-title">목록 순서 변경</h2>
-        <ol class="list-order-items" id="list-order-items" role="list"></ol>
-        <p class="visually-hidden" id="list-order-status" role="status"></p>
-        <div class="dialog-actions">
-          <button class="text-button" type="button" id="list-order-close">닫기</button>
-        </div>
-      </div>
-    </dialog>
     <dialog id="list-delete-dialog" class="app-dialog" aria-labelledby="list-delete-title" aria-describedby="list-delete-detail">
       <form id="list-delete-form" class="dialog-form">
         <h2 id="list-delete-title">목록 삭제</h2>
-        <div class="dialog-field">
-          <label for="list-delete-selection">삭제할 목록</label>
-          <select id="list-delete-selection" required></select>
-        </div>
         <p id="list-delete-detail"></p>
         <div class="dialog-actions">
           <button class="text-button" id="list-delete-cancel" type="button" autofocus>취소</button>
@@ -174,21 +156,17 @@
     <dialog id="category-settings" class="app-dialog" aria-labelledby="category-settings-title">
       <div class="dialog-form">
         <div class="section-management-heading">
-          <button class="section-management-close" type="button" id="category-settings-close" aria-label="닫기"><span class="plus-icon" aria-hidden="true"></span></button>
-          <h2 id="category-settings-title">섹션 관리</h2>
-          <button class="section-management-add" type="button" id="category-settings-add" aria-label="섹션 추가" aria-haspopup="dialog" aria-controls="category-dialog"><span class="plus-icon" aria-hidden="true"></span></button>
+          <button class="section-management-close" type="button" id="category-settings-close" aria-label="취소"><span class="plus-icon" aria-hidden="true"></span></button>
+          <h2 id="category-settings-title">섹션 편집</h2>
+          <button class="section-management-save" type="button" id="category-settings-save" aria-label="저장"></button>
         </div>
         <p id="category-settings-empty" hidden>이 목록에 섹션이 없어요.</p>
         <ol class="list-order-items category-settings-items" id="category-settings-items" role="list"></ol>
         <p class="visually-hidden" id="category-settings-status" role="status"></p>
-        <div class="dialog-actions">
-          <button class="text-button section-delete-toggle" type="button" id="category-settings-delete" aria-pressed="false">섹션 삭제</button>
-        </div>
       </div>
     </dialog>
     <template id="category-settings-row">
       <li>
-        <button class="section-remove" type="button" data-action="delete" aria-haspopup="dialog" aria-controls="category-delete-dialog"><span aria-hidden="true">−</span></button>
         <button class="category-settings-name" type="button" data-action="rename"></button>
         <button class="section-drag-handle" type="button" data-action="move" aria-keyshortcuts="ArrowUp ArrowDown"><span aria-hidden="true"></span></button>
       </li>
