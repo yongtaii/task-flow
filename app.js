@@ -1344,6 +1344,8 @@ categorySettingsItems.addEventListener("pointerdown", (event) => {
   const handle = event.target.closest('[data-action="move"]');
   if (!handle || handle.disabled || !event.isPrimary || event.button !== 0 || mutating || sectionDrag ||
       categorySettingsItems.querySelector(".section-name-editor")) return;
+  // Keep the reorder gesture from starting a native text selection.
+  event.preventDefault();
   const row = handle.closest("li");
   const pointerId = event.pointerId;
   const startY = event.clientY;
@@ -1394,6 +1396,7 @@ categorySettingsItems.addEventListener("pointerdown", (event) => {
   sectionDrag = { finish };
   categorySettingsItems.addEventListener("pointermove", (move) => {
     if (move.pointerId !== pointerId) return;
+    if (move.cancelable) move.preventDefault();
     pointerY = move.clientY;
     if (!dragging) {
       if (Math.abs(pointerY - startY) < 6) return;
