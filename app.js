@@ -100,6 +100,33 @@ let suppressSwipeClick;
 let cancelListPress;
 let suppressListClick = false;
 
+// iOS can create a selection even after a pointer event is cancelled. Keep
+// selection suppressed for the lifetime of a reorder gesture only.
+const dragSelectionLocks = new Set();
+function lockDragSelection(signal) {
+  const root = document.documentElement;
+  const clearSelection = () => {
+    const selection = document.getSelection();
+    if (selection && !selection.isCollapsed) selection.removeAllRanges();
+  };
+  const preventSelection = (event) => {
+    if (event.cancelable) event.preventDefault();
+    clearSelection();
+  };
+  dragSelectionLocks.add(signal);
+  root.classList.add("drag-selection-locked");
+  clearSelection();
+  document.addEventListener("selectstart", preventSelection, { capture: true, signal });
+  document.addEventListener("dragstart", preventSelection, { capture: true, signal });
+  document.addEventListener("contextmenu", preventSelection, { capture: true, signal });
+  document.addEventListener("selectionchange", clearSelection, { signal });
+  signal.addEventListener("abort", () => {
+    clearSelection();
+    dragSelectionLocks.delete(signal);
+    if (!dragSelectionLocks.size) root.classList.remove("drag-selection-locked");
+  }, { once: true });
+}
+
 function listName(id) {
   return lists.find((list) => list.id === id)?.name;
 }
@@ -634,6 +661,7 @@ function enableTaskDrag(surface, task, row) {
 
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
+    lockDragSelection(listeners.signal);
     const startX = startPoint.clientX;
     const startY = startPoint.clientY;
     let x = startX;
@@ -1340,23 +1368,25 @@ categorySettingsItems.addEventListener("keydown", (event) => {
   announceSectionPosition(row);
 });
 
-categorySettingsItems.addEventListener("pointerdown", (event) => {
+function startSectionDrag(event, point, touch) {
   const handle = event.target.closest('[data-action="move"]');
-  if (!handle || handle.disabled || !event.isPrimary || event.button !== 0 || mutating || sectionDrag ||
+  if (!handle || handle.disabled || mutating || sectionDrag ||
       categorySettingsItems.querySelector(".section-name-editor")) return;
-  // Keep the reorder gesture from starting a native text selection.
-  event.preventDefault();
+  // On iOS, cancelling touchstart (not only pointerdown) prevents the native
+  // long-press selection gesture. Only the dedicated handle consumes touch.
+  if (event.cancelable) event.preventDefault();
   const row = handle.closest("li");
-  const pointerId = event.pointerId;
-  const startY = event.clientY;
+  const pointerId = touch ? point.identifier : point.pointerId;
+  const startY = point.clientY;
   const initialNext = row.nextElementSibling;
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
   let pointerY = startY;
   let frame;
   let dragging = false;
+  lockDragSelection(listeners.signal);
   handle.focus({ preventScroll: true });
-  categorySettingsItems.setPointerCapture(pointerId);
+  if (!touch) categorySettingsItems.setPointerCapture(pointerId);
 
   function placeRow() {
     const target = [...categorySettingsItems.children].find((item) => {
@@ -1381,7 +1411,7 @@ categorySettingsItems.addEventListener("pointerdown", (event) => {
   function finish(commit) {
     listeners.abort();
     cancelAnimationFrame(frame);
-    if (categorySettingsItems.hasPointerCapture(pointerId)) categorySettingsItems.releasePointerCapture(pointerId);
+    if (!touch && categorySettingsItems.hasPointerCapture(pointerId)) categorySettingsItems.releasePointerCapture(pointerId);
     sectionDrag = undefined;
     row.classList.remove("section-dragging");
     if (!dragging || row.nextElementSibling === initialNext) return;
@@ -1394,10 +1424,9 @@ categorySettingsItems.addEventListener("pointerdown", (event) => {
   }
 
   sectionDrag = { finish };
-  categorySettingsItems.addEventListener("pointermove", (move) => {
-    if (move.pointerId !== pointerId) return;
-    if (move.cancelable) move.preventDefault();
-    pointerY = move.clientY;
+  function move(event, point) {
+    if (event.cancelable) event.preventDefault();
+    pointerY = point.clientY;
     if (!dragging) {
       if (Math.abs(pointerY - startY) < 6) return;
       dragging = true;
@@ -1405,18 +1434,57 @@ categorySettingsItems.addEventListener("pointerdown", (event) => {
       frame = requestAnimationFrame(scrollAtEdge);
     }
     placeRow();
-  }, options);
-  categorySettingsItems.addEventListener("pointerup", (end) => {
-    if (end.pointerId !== pointerId) return;
+  }
+  function end(event, point) {
+    if (event.cancelable) event.preventDefault();
     if (dragging) {
-      pointerY = end.clientY;
+      pointerY = point.clientY;
       placeRow();
     }
     finish(true);
+  }
+  window.addEventListener("blur", () => finish(false), options);
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") finish(false);
   }, options);
-  categorySettingsItems.addEventListener("lostpointercapture", (end) => {
-    if (end.pointerId === pointerId) finish(false);
-  }, options);
+  if (touch) {
+    const findTouch = (points) => [...points].find((point) => point.identifier === pointerId);
+    window.addEventListener("touchstart", (event) => {
+      if (event.touches.length > 1) finish(false);
+    }, options);
+    window.addEventListener("touchmove", (event) => {
+      const point = findTouch(event.changedTouches);
+      if (point) move(event, point);
+    }, { ...options, passive: false });
+    window.addEventListener("touchend", (event) => {
+      const point = findTouch(event.changedTouches);
+      if (point) end(event, point);
+    }, { ...options, passive: false });
+    window.addEventListener("touchcancel", () => finish(false), options);
+  } else {
+    categorySettingsItems.addEventListener("pointermove", (event) => {
+      if (event.pointerId === pointerId) move(event, event);
+    }, options);
+    categorySettingsItems.addEventListener("pointerup", (event) => {
+      if (event.pointerId === pointerId) end(event, event);
+    }, options);
+    categorySettingsItems.addEventListener("pointercancel", (event) => {
+      if (event.pointerId === pointerId) finish(false);
+    }, options);
+    categorySettingsItems.addEventListener("lostpointercapture", (event) => {
+      if (event.pointerId === pointerId) finish(false);
+    }, options);
+  }
+}
+
+categorySettingsItems.addEventListener("pointerdown", (event) => {
+  if (event.pointerType !== "touch" && event.isPrimary && event.button === 0) startSectionDrag(event, event, false);
+});
+categorySettingsItems.addEventListener("touchstart", (event) => {
+  if (event.touches.length === 1) startSectionDrag(event, event.changedTouches[0], true);
+}, { passive: false });
+categorySettingsItems.addEventListener("contextmenu", (event) => {
+  if (event.target.closest('[data-action="move"]')) event.preventDefault();
 });
 categorySettings.addEventListener("close", () => {
   sectionDrag?.finish(false);

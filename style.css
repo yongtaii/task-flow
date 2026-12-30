@@ -207,7 +207,8 @@ input::placeholder { color: var(--muted); }
   .swipe-delete:not(.swipe-tracking) > .swipe-content,
   .swipe-delete:not(.swipe-tracking) > details > summary > .swipe-content { transition: transform .18s ease-out; }
 }
-.movable-task-text { user-select: none; }
+.movable-task-text { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.drag-selection-locked, .drag-selection-locked * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }
 .task.dragging { opacity: .45; }
 .task.dragging .movable-task-text { cursor: grabbing; }
 .uncategorized-drop { position: fixed; z-index: 4; right: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); left: max(16px, env(safe-area-inset-left)); max-width: 420px; margin-inline: auto; padding: 16px; border: 2px dashed var(--focus); border-radius: var(--radius); background: var(--canvas); color: var(--blue); text-align: center; }
@@ -255,7 +256,8 @@ input::placeholder { color: var(--muted); }
 .section-name-editor { -webkit-user-select: text; user-select: text; }
 .section-name-editor:focus { outline: none; }
 .section-drag-handle { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--muted); }
-.section-drag-handle { cursor: grab; touch-action: none; -webkit-touch-callout: none; }
+.section-drag-handle { cursor: grab; touch-action: none; }
+.section-drag-handle, .section-drag-handle *, .category-settings-name:not(.section-name-editor) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .section-drag-handle span { width: 18px; height: 2px; border-radius: 1px; background: currentColor; box-shadow: 0 -5px currentColor, 0 5px currentColor; }
 .category-settings-items .section-dragging { background: var(--blue-tint); }
 .section-dragging .section-drag-handle { cursor: grabbing; }
@@ -266,10 +268,6 @@ input::placeholder { color: var(--muted); }
 .move-options [aria-current="true"]::after { content: "✓"; float: right; margin-left: 8px; }
 .move-options button:hover:not(:disabled) { background: var(--blue-tint); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
-@media (any-pointer: coarse) {
-  .movable-task-text { -webkit-touch-callout: none; }
-}
 
 @media (max-width: 760px) {
   :root {
