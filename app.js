@@ -560,11 +560,12 @@ function renderAfterTaskChange(row, control) {
   nextControl.focus();
 }
 
-function moveTask(task, row, categoryId) {
+function moveTask(task, row, categoryId, afterMove) {
   return mutate({ action: "moveTask", id: task.id, categoryId }, () => {
     if (moveDialog.open) moveDialog.close();
     collapsedGroups.delete(`${task.scope}:${categoryId}`);
     renderAfterTaskChange(row, ".task-title");
+    afterMove?.();
     const name = categories.find((category) => category.id === categoryId)?.name ?? "미분류 할 일";
     announcement.textContent = `${task.title}: ${name}(으)로 이동했어요.`;
   });
@@ -652,6 +653,24 @@ function editTaskTitle(task, row, titleButton) {
   editor.addEventListener("blur", () => saveTitle(false));
 }
 
+function createTaskDropGap(destination, task, height, order) {
+  const details = destination.querySelector("details");
+  const list = details?.open ? details.querySelector(".task-list") : null;
+  const gap = document.createElement(list ? "li" : "div");
+  gap.className = "task-drop-gap";
+  gap.setAttribute("aria-hidden", "true");
+  gap.style.setProperty("--task-drop-height", `${height}px`);
+  if (list) {
+    // The API retains the global task order when moving between sections.
+    const index = order.get(task.id);
+    const next = [...list.querySelectorAll(".task")].find((item) => order.get(item.dataset.id) > index);
+    list.insertBefore(gap, next ?? null);
+  } else {
+    destination.append(gap);
+  }
+  return gap;
+}
+
 function enableTaskDrag(surface, task, row) {
   let dragged = false;
 
@@ -669,15 +688,18 @@ function enableTaskDrag(surface, task, row) {
     let timer;
     let frame;
     let preview;
+    let previewOffsetX = 0;
+    let previewOffsetY = 0;
     let topInset = 0;
     let destinations = [];
+    let gaps = [];
     let target;
     let moved = false;
     let held = false;
 
     function updatePreview() {
-      preview.style.left = `${Math.max(4, Math.min(x + 12, innerWidth - preview.offsetWidth - 4))}px`;
-      preview.style.top = `${Math.max(4, y - preview.offsetHeight - 12)}px`;
+      preview.style.left = `${Math.max(8, Math.min(x - previewOffsetX, innerWidth - preview.offsetWidth - 8))}px`;
+      preview.style.top = `${Math.max(4, Math.min(y - previewOffsetY, innerHeight - preview.offsetHeight - 4))}px`;
       const next = document.elementFromPoint(x, y)?.closest("[data-category-id]");
       const destination = destinations.includes(next) ? next : undefined;
       if (target === destination) return;
@@ -714,6 +736,7 @@ function enableTaskDrag(surface, task, row) {
 
     function showDrag() {
       topInset = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      const bounds = row.getBoundingClientRect();
       row.classList.add("dragging");
       destinations = [...groups.children].filter((group) =>
         group.matches("[data-category-id]") && group.dataset.categoryId !== task.categoryId
@@ -722,10 +745,21 @@ function enableTaskDrag(surface, task, row) {
         uncategorizedDrop.hidden = false;
         destinations.push(uncategorizedDrop);
       }
-      destinations.forEach((destination) => destination.classList.add("drop-available"));
-      preview = document.createElement("span");
-      preview.className = "drag-preview";
-      preview.textContent = task.title;
+      const order = new Map(tasks.map((item, index) => [item.id, index]));
+      gaps = destinations.filter((destination) => destination !== uncategorizedDrop)
+        .map((destination) => createTaskDropGap(destination, task, bounds.height, order));
+      preview = document.createElement("div");
+      preview.className = "drag-preview task-drag-preview";
+      const width = Math.max(1, Math.min(bounds.width, 420, innerWidth - 16));
+      preview.style.width = `${width}px`;
+      previewOffsetX = Math.max(0, Math.min(width, (startX - bounds.left) * width / Math.max(1, bounds.width)));
+      previewOffsetY = Math.max(0, startY - bounds.top);
+      const check = document.createElement("span");
+      check.className = `task-drag-preview-check${task.done ? " checked" : ""}`;
+      const title = document.createElement("span");
+      title.className = "task-drag-preview-title";
+      title.textContent = task.title;
+      preview.append(check, title);
       preview.setAttribute("aria-hidden", "true");
       document.body.append(preview);
       frame = requestAnimationFrame(scrollAtEdge);
@@ -763,14 +797,31 @@ function enableTaskDrag(surface, task, row) {
         if (preview) updatePreview();
       }
       cancelAnimationFrame(frame);
-      destinations.forEach((destination) => destination.classList.remove("drop-available", "drop-target"));
-      uncategorizedDrop.hidden = true;
-      preview?.remove();
-      row.classList.remove("dragging");
       taskDragging = false;
-      if (!point || !row.isConnected) return;
-      if (moved && target) moveTask(task, row, target.dataset.categoryId);
-      else if (touch && !moved) openMoveDialog(task, row);
+      function cleanup() {
+        destinations.forEach((destination) => destination.classList.remove("drop-target"));
+        gaps.forEach((gap) => gap.remove());
+        uncategorizedDrop.hidden = true;
+        preview?.remove();
+        row.classList.remove("dragging");
+      }
+      if (point && row.isConnected && moved && target) {
+        const categoryId = target.dataset.categoryId;
+        // Keep the open space and lifted card visible while saving the move.
+        moveTask(task, row, categoryId, () => {
+          cleanup();
+          const updatedRow = [...groups.querySelectorAll(".task")].find((item) => item.dataset.id === task.id);
+          if (updatedRow && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            updatedRow.animate?.([
+              { opacity: .65, transform: "translateY(-5px)" },
+              { opacity: 1, transform: "translateY(0)" },
+            ], { duration: 180, easing: "ease-out" });
+          }
+        }).then((saved) => { if (!saved) cleanup(); });
+      } else {
+        cleanup();
+        if (point && row.isConnected && touch && !moved) openMoveDialog(task, row);
+      }
     }
 
     window.addEventListener("blur", () => finish(), options);
