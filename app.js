@@ -1064,6 +1064,18 @@ floatingMenu.addEventListener("click", (event) => {
   if (event.target === floatingMenu) floatingMenu.close();
 });
 
+const visualViewport = window.visualViewport;
+if (visualViewport) {
+  const rootStyle = document.documentElement.style;
+  function positionDialogs() {
+    rootStyle.setProperty("--dialog-viewport-top", `${visualViewport.offsetTop}px`);
+    rootStyle.setProperty("--dialog-viewport-height", `${visualViewport.height}px`);
+  }
+  visualViewport.addEventListener("resize", positionDialogs);
+  visualViewport.addEventListener("scroll", positionDialogs);
+  positionDialogs();
+}
+
 taskToggle.addEventListener("click", () => {
   if (mutating) return;
   floatingMenu.close();

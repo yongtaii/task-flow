@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="theme-color" content="#f5f5f7">
     <title>Task Flow — 할 일</title>
-    <link rel="stylesheet" href="style.css?v=swipe-touch">
-    <script src="app.js?v=swipe-touch" defer></script>
+    <link rel="stylesheet" href="style.css?v=dialog-layout">
+    <script src="app.js?v=dialog-layout" defer></script>
   </head>
   <body>
     <div class="shell connection-panel" id="connection-panel">
@@ -157,7 +157,7 @@
       <div class="dialog-form">
         <div class="section-management-heading">
           <button class="section-management-close" type="button" id="category-settings-close" aria-label="취소"><span class="plus-icon" aria-hidden="true"></span></button>
-          <h2 id="category-settings-title">섹션 편집</h2>
+          <h2 id="category-settings-title" tabindex="-1" autofocus>섹션 편집</h2>
           <button class="section-management-save" type="button" id="category-settings-save" aria-label="저장"></button>
         </div>
         <p id="category-settings-empty" hidden>이 목록에 섹션이 없어요.</p>
