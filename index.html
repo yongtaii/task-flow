@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="theme-color" content="#f5f5f7">
     <title>Task Flow — 할 일</title>
-    <link rel="stylesheet" href="style.css?v=dialog-layout">
+    <link rel="stylesheet" href="style.css?v=clean-dialog-spacing">
     <script src="app.js?v=dialog-layout" defer></script>
   </head>
   <body>
@@ -78,8 +78,8 @@
       <form id="add-form" class="dialog-form">
         <h2 id="task-dialog-title">새 할 일 추가</h2>
         <div class="dialog-field">
-          <label for="task-input">할 일 제목</label>
-          <input id="task-input" name="task" enterkeyhint="done" maxlength="160" required autofocus>
+          <label class="visually-hidden" for="task-input">할 일 제목</label>
+          <input id="task-input" placeholder="예: 장보기" name="task" enterkeyhint="done" maxlength="160" required autofocus>
         </div>
         <div class="dialog-actions">
           <button class="text-button" type="button" id="task-cancel">취소</button>
@@ -91,7 +91,7 @@
       <form id="list-form" class="dialog-form">
         <h2 id="list-dialog-title">목록 추가</h2>
         <div class="dialog-field">
-          <label for="list-name">목록 이름</label>
+          <label class="visually-hidden" for="list-name">목록 이름</label>
           <input id="list-name" placeholder="예: 개인 프로젝트" maxlength="32" required>
         </div>
         <div class="dialog-actions">
@@ -104,7 +104,7 @@
       <form id="category-form" class="dialog-form">
         <h2 id="category-dialog-title">새 섹션 추가</h2>
         <div class="dialog-field">
-          <label for="category-input">섹션 이름</label>
+          <label class="visually-hidden" for="category-input">섹션 이름</label>
           <input id="category-input" name="category" placeholder="예: 업무" maxlength="40" required autofocus>
         </div>
         <div class="dialog-actions">
